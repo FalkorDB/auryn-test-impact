@@ -38,9 +38,19 @@ J
     ;;
   *) echo "unknown event $kind" >&2; exit 2 ;;
 esac
+# A project may bring its own runner image (dev/images/<project>.Dockerfile, built from the fixture's
+# files it names): FalkorDB builds only in its own toolchain.
+image=catthehacker/ubuntu:act-24.04
+if [ -f "$here/images/$project.Dockerfile" ]; then
+  image="auryn-dev/$project-runner"
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    ctx=$(mktemp -d); cp "$repo/build/libomp.sh" "$ctx/" 2>/dev/null || true
+    docker build -q -t "$image" -f "$here/images/$project.Dockerfile" "$ctx" >/dev/null; rm -rf "$ctx"
+  fi
+fi
 cd "$repo"
 exec act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
-  -P ubuntu-latest=catthehacker/ubuntu:act-24.04 \
+  -P "ubuntu-latest=$image" --pull=false \
   --network auryn-dev \
   --container-options "-v $here/wheels:/auryn-wheels:ro -v $here/cache:/dev-cache" \
   --var FALKORDB_HOST=falkordb --var AURYN_WHEELS=/auryn-wheels \
