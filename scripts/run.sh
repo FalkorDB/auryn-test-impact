@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# DRAFT of the agreed flow -- enough to exercise the dev environment end to end.
+#   push to the default branch  -> build its graph or move it to the pushed commit, collect coverage
+#   pull_request opened/synced  -> copy the default branch's graph if the PR has none, move it
+#                                  to the PR's head, refresh its expiry, select tests
+#   pull_request closed         -> delete the PR's graph
+# Not yet: re-copy when the merge base moves, carrying failure marks across a re-copy,
+# shadow mode, the first-run build of the default branch.
+set -euo pipefail
+
+export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
+conn=(--host "$FDB_HOST" --port "$FDB_PORT")
+[ -n "$FDB_USER" ] && conn+=(--username "$FDB_USER")
+[ -n "$FDB_PASS" ] && conn+=(--password "$FDB_PASS")
+[ "$FDB_SSL" = true ] && conn+=(--ssl)
+auryn install -y --backend remote "${conn[@]}" --trigger manual >/dev/null
+
+main_graph="${GRAPH//\//__}"
+pr_graph="${main_graph}__pr-${PR}"
+project="$(basename "$GITHUB_REPOSITORY")"
+exists() { auryn graph info "$1" >/dev/null 2>&1; }
+out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+
+# `ingest repo . --ref SHA` builds a graph, or moves an existing one to SHA by delta sync, and
+# records the commit (`ingest dir`/`sync` record a content hash, which git can't compare).
+at_head() {  # $1 = graph
+  AURYN_GRAPH="$1" auryn ingest repo . --ref "$(git rev-parse HEAD)" --project-name "$project" \
+    --trigger manual --deep off
+}
+
+case "$EVENT:$EVENT_ACTION" in
+  push:*)
+    if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+      echo "Not the default branch; nothing to do."; exit 0
+    fi
+    out graph "$main_graph"
+    at_head "$main_graph"
+    AURYN_GRAPH="$main_graph" auryn coverage collect --path .
+    ;;
+  pull_request:closed|pull_request_target:closed)
+    auryn graph delete "$pr_graph" --missing-ok
+    ;;
+  pull_request:*)
+    out graph "$pr_graph"
+    if ! exists "$pr_graph"; then
+      if ! exists "$main_graph"; then
+        echo "::error::No graph for $DEFAULT_BRANCH yet. Run this action on a push to $DEFAULT_BRANCH first."
+        exit 1
+      fi
+      auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL"
+    fi
+    at_head "$pr_graph"
+    auryn graph expire "$pr_graph" "$TTL"
+    base="origin/$DEFAULT_BRANCH"
+    git rev-parse --verify -q "$base" >/dev/null || base="$DEFAULT_BRANCH"
+    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --merge-base "$base" --json)
+    echo "$sel"
+    # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
+    all=$(jq -r 'if (.run_all | length) > 0 then "true" else "false" end' <<<"$sel")
+    tests=$(jq -r '.tests | keys | join(" ")' <<<"$sel")
+    out run-all "$all"
+    out tests "$tests"
+    {
+      echo "### Auryn test impact"
+      if [ "$all" = true ]; then
+        echo "The whole suite: $(jq -r '.run_all | join(", ")' <<<"$sel") changed."
+      else
+        echo "$(jq '.tests | length' <<<"$sel") tests selected:"
+        jq -r '.tests | to_entries[] | "- `\(.key)`: \(.value | join("; "))"' <<<"$sel"
+      fi
+    } >> "$GITHUB_STEP_SUMMARY"
+    ;;
+  *)
+    echo "Event $EVENT is not handled."
+    ;;
+esac

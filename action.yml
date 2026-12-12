@@ -1,0 +1,72 @@
+name: Auryn test impact
+description: Pick the tests a pull request affects, from a code graph kept per branch in FalkorDB.
+inputs:
+  falkordb-host:
+    description: FalkorDB host.
+    required: true
+  falkordb-port:
+    description: FalkorDB port.
+    default: "6379"
+  falkordb-username:
+    description: FalkorDB username, if auth is on.
+    default: ""
+  falkordb-password:
+    description: FalkorDB password, if auth is on.
+    default: ""
+  falkordb-ssl:
+    description: Connect over TLS.
+    default: "false"
+  graph:
+    description: The default branch's graph name. Pull requests get <graph>__pr-<number>.
+    default: ${{ github.repository }}
+  pr-graph-ttl:
+    description: Delete a pull request's graph this long after its last run (7d, 12h, seconds).
+    default: 7d
+  default-branch:
+    description: The branch whose graph pull requests start from.
+    default: ${{ github.event.repository.default_branch }}
+  python:
+    description: Python 3.12+ used to install Auryn into its own virtualenv.
+    default: python3
+  auryn-version:
+    description: falkordb-auryn version from PyPI (empty = latest).
+    default: ""
+  auryn-wheels:
+    description: Development only. A folder of Auryn wheels to install instead of PyPI.
+    default: ""
+outputs:
+  tests:
+    description: Space-separated test ids to run (empty when run-all is true).
+    value: ${{ steps.run.outputs.tests }}
+  run-all:
+    description: "true when the change needs the whole suite."
+    value: ${{ steps.run.outputs.run-all }}
+  graph:
+    description: The graph this run used.
+    value: ${{ steps.run.outputs.graph }}
+runs:
+  using: composite
+  steps:
+    - name: Install Auryn
+      shell: bash
+      env:
+        PY: ${{ inputs.python }}
+        VERSION: ${{ inputs.auryn-version }}
+        WHEELS: ${{ inputs.auryn-wheels }}
+      run: '"$GITHUB_ACTION_PATH/scripts/install.sh"'
+    - name: Select tests
+      id: run
+      shell: bash
+      env:
+        FDB_HOST: ${{ inputs.falkordb-host }}
+        FDB_PORT: ${{ inputs.falkordb-port }}
+        FDB_USER: ${{ inputs.falkordb-username }}
+        FDB_PASS: ${{ inputs.falkordb-password }}
+        FDB_SSL: ${{ inputs.falkordb-ssl }}
+        GRAPH: ${{ inputs.graph }}
+        TTL: ${{ inputs.pr-graph-ttl }}
+        DEFAULT_BRANCH: ${{ inputs.default-branch }}
+        EVENT: ${{ github.event_name }}
+        EVENT_ACTION: ${{ github.event.action }}
+        PR: ${{ github.event.pull_request.number }}
+      run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
