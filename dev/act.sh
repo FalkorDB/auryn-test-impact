@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
-# Run the sample repo's workflow under act, as GitHub would for one event:
-#   dev/act.sh push        a push to main (builds main's graph + coverage)
-#   dev/act.sh pr-open     PR #1 (feature -> main) opened
-#   dev/act.sh pr-sync     a new push to PR #1
-#   dev/act.sh pr-close    PR #1 closed (deletes its graph)
-# Extra arguments go to act (e.g. -v).
+# Run a project's workflow (dev/workflows/<project>.yml) under act, as GitHub would for one event:
+#   dev/act.sh push     [project]   a push to main (builds main's graph + coverage)
+#   dev/act.sh pr-open  [project]   PR #1 (feature -> main) opened
+#   dev/act.sh pr-sync  [project]   a new push to PR #1 (a real project: the next upstream commit)
+#   dev/act.sh pr-close [project]   PR #1 closed (deletes its graph)
+# project: sample (default), zap, networkx. Extra arguments go to act (e.g. -v).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(dirname "$here")"
-repo="$here/work/sample"; ev="$here/work/event.json"
 kind="${1:?push|pr-open|pr-sync|pr-close}"; shift
-[ -d "$repo/.git" ] || "$here/fixture.sh" >/dev/null
+project=sample
+if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then project="$1"; shift; fi
+repo="$here/work/$project"; ev="$here/work/$project.event.json"
+[ -d "$repo/.git" ] || "$here/fixture.sh" "$project" >/dev/null
 [ -n "$(ls "$here/wheels" 2>/dev/null)" ] || "$here/build-wheels.sh"
 "$here/up.sh" >/dev/null
 sha() { git -C "$repo" rev-parse "$1"; }
-repojson='{"full_name":"dev/sample","name":"sample","default_branch":"main"}'
+repojson="{\"full_name\":\"dev/$project\",\"name\":\"$project\",\"default_branch\":\"main\"}"
+if [ "$kind" = pr-sync ] && git -C "$repo" rev-parse -q --verify refs/dev/tip >/dev/null; then
+  next=$(git -C "$repo" rev-list --first-parent --reverse feature..refs/dev/tip | head -1)
+  if [ -n "$next" ]; then git -C "$repo" checkout -q -B feature "$next"; echo "feature -> $(git -C "$repo" log --oneline -1 "$next")"; fi
+fi
 case "$kind" in
   push)
     git -C "$repo" checkout -q main; name=push
@@ -33,7 +39,7 @@ J
   *) echo "unknown event $kind" >&2; exit 2 ;;
 esac
 cd "$repo"
-exec act "$name" -e "$ev" \
+exec act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
   -P ubuntu-latest=catthehacker/ubuntu:act-24.04 \
   --network auryn-dev \
   --container-options "-v $here/wheels:/auryn-wheels:ro" \

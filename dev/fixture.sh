@@ -1,15 +1,36 @@
 #!/usr/bin/env bash
-# (Re)create the sample repo the action runs on: main, a PR branch "feature" that edits area(),
-# and a later commit on main that the PR doesn't have (to exercise the merge base).
+# (Re)create a repo the action runs on, under dev/work/<project>:
+#   dev/fixture.sh            the small sample: main, a PR branch "feature" that edits area(), and a
+#                             later commit on main the PR doesn't have (to exercise the merge base)
+#   dev/fixture.sh zap        a real project, cloned from $SOURCES/<project> (the pilot checkouts):
+#   dev/fixture.sh networkx   main = the upstream tip minus BACK commits (default 2), feature = the
+#                             next real upstream commit; `act.sh pr-sync` then pushes the commit after
+#                             it to the PR, until the upstream tip (kept as refs/dev/tip)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-repo="$here/work/sample"
-rm -rf "$repo" && mkdir -p "$repo/tests" "$repo/.github/workflows"
+project="${1:-sample}"
+repo="$here/work/$project"
+rm -rf "$repo"
+if [ "$project" != sample ]; then
+  src="${SOURCES:-$HOME/Dev/temp/tia-pilot}/$project"
+  back="${BACK:-2}"
+  git clone -q "$src" "$repo"
+  cd "$repo"
+  git config user.email dev@example.com && git config user.name dev
+  git remote set-url origin "https://github.com/dev/$project.git"   # never fetched; names the repo
+  tip=$(git rev-parse HEAD)
+  git update-ref refs/dev/tip "$tip"
+  git checkout -q -B main "HEAD~$back"
+  git branch -f feature "$(git rev-list --first-parent --reverse main.."$tip" | head -1)"
+  echo "$project at $repo"; git log --oneline --first-parent -"$((back + 1))" "$tip"
+  echo "main = $(git rev-parse --short main), feature = $(git rev-parse --short feature)"
+  exit 0
+fi
+mkdir -p "$repo/tests"
 cd "$repo"
 git init -q -b main
 git config user.email dev@example.com && git config user.name dev
 git remote add origin https://github.com/dev/sample.git   # never fetched; names the repo for act
-cp "$here/sample-workflow.yml" .github/workflows/tests.yml
 cat > pyproject.toml <<'P'
 [tool.pytest.ini_options]
 testpaths = ["tests"]

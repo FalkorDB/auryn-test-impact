@@ -1,0 +1,41 @@
+# The workflow a user would add to their repo. In dev, act runs it from here (-W) and maps
+# FalkorDB/auryn-action@v1 to this folder.
+name: tests (falkordb)
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_JOBS: "6"   # the dev Docker VM has ~8 GB
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        if: github.event.action != 'closed'
+        with:
+          components: llvm-tools-preview
+      - id: auryn
+        uses: FalkorDB/auryn-action@v1
+        with:
+          falkordb-host: ${{ vars.FALKORDB_HOST }}
+          auryn-wheels: ${{ vars.AURYN_WHEELS }}
+      - name: Run the selected tests
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        env:
+          TESTS: ${{ steps.auryn.outputs.tests }}
+          ALL: ${{ steps.auryn.outputs.run-all }}
+        run: |
+          # ids are <file>::<test fn>; cargo filters by substring of the test path, so the bare
+          # names select a superset (a same-named test elsewhere runs too)
+          if [ "$ALL" = true ]; then cargo test --workspace
+          elif [ -n "$TESTS" ]; then
+            cargo test --workspace -- $(tr ' ' '\n' <<<"$TESTS" | sed 's/.*:://' | sort -u) 2>&1 | grep -E '^test |test result'
+          else echo "No tests affected."; fi

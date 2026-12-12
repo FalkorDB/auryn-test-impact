@@ -1,5 +1,6 @@
-# The workflow a user would add to their repo. In dev, act maps FalkorDB/auryn-action@v1 to this folder.
-name: tests
+# The workflow a user would add to their repo. In dev, act runs it from here (-W) and maps
+# FalkorDB/auryn-action@v1 to this folder.
+name: tests (zap)
 on:
   push:
     branches: [main]
@@ -15,12 +16,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         if: github.event.action != 'closed'
         with:
-          python-version: "3.12"
-      - run: pip install pytest pytest-cov
-        if: github.event.action != 'closed'
+          go-version: "1.23"
       - id: auryn
         uses: FalkorDB/auryn-action@v1
         with:
@@ -32,6 +31,11 @@ jobs:
           TESTS: ${{ steps.auryn.outputs.tests }}
           ALL: ${{ steps.auryn.outputs.run-all }}
         run: |
-          if [ "$ALL" = true ]; then pytest
-          elif [ -n "$TESTS" ]; then pytest $TESTS
+          # ids are <package dir>::<Test>; run each package's tests by name
+          if [ "$ALL" = true ]; then go test ./...
+          elif [ -n "$TESTS" ]; then
+            for pkg in $(tr ' ' '\n' <<<"$TESTS" | sed 's/::.*//' | sort -u); do
+              names=$(tr ' ' '\n' <<<"$TESTS" | grep "^$pkg::" | sed 's/.*:://' | paste -sd'|' -)
+              go test "./$pkg" -run "^($names)\$" -v | grep -E '^(--- |ok|FAIL)'
+            done
           else echo "No tests affected."; fi
