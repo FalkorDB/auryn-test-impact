@@ -42,7 +42,7 @@ cd "$repo"
 exec act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
   -P ubuntu-latest=catthehacker/ubuntu:act-24.04 \
   --network auryn-dev \
-  --container-options "-v $here/wheels:/auryn-wheels:ro" \
+  --container-options "-v $here/wheels:/auryn-wheels:ro -v $here/cache:/dev-cache" \
   --var FALKORDB_HOST=falkordb --var AURYN_WHEELS=/auryn-wheels \
   --local-repository "FalkorDB/auryn-action@v1=$root" \
   "$@"

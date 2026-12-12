@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       CARGO_BUILD_JOBS: "6"   # the dev Docker VM has ~8 GB
+      FALKORDB_DEPS_CACHE: /dev-cache/falkordb-deps   # dev: native deps built once, kept across runs
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,6 +31,7 @@ jobs:
             libc++-23-dev libc++abi-23-dev libpolly-23-dev >/dev/null
           echo "CC=clang-23" >> "$GITHUB_ENV"; echo "CXX=clang++-23" >> "$GITHUB_ENV"
           echo "LIBCLANG_PATH=/usr/lib/llvm-23/lib" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=/usr/lib/llvm-23/lib" >> "$GITHUB_ENV"   # the test binaries link its libomp
       - uses: dtolnay/rust-toolchain@stable
         if: github.event.action != 'closed'
         with:
