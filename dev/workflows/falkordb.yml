@@ -16,10 +16,11 @@ jobs:
       CARGO_BUILD_JOBS: "6"   # the dev Docker VM has ~8 GB
       FALKORDB_DEPS_CACHE: /dev-cache/falkordb-deps   # dev: native deps built once, kept across runs
       # graph/build.rs asks for -lstdc++ before the RediSearch archives that need it; Ubuntu's gcc
-      # links --as-needed, so libstdc++ is dropped (Debian, FalkorDB's build image, doesn't).
+      # links --as-needed, so libstdc++ is dropped (Debian, FalkorDB's build image, doesn't); link-arg
+      # goes last on the line, after every archive.
       # Target rustflags join the project's own [target.cfg] ones (RUSTFLAGS would replace them).
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-Wl,--no-as-needed"
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-Wl,--no-as-needed"
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-lstdc++"
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-lstdc++"
     steps:
       - uses: actions/checkout@v4
         with:
