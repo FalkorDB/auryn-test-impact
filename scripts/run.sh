@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # DRAFT of the agreed flow -- enough to exercise the dev environment end to end.
-#   push to the default branch  -> build its graph or move it to the pushed commit, collect coverage
+#   push to the default branch  -> update a staging copy of its graph (delta sync to the pushed
+#                                  commit, coverage), then rename it over the graph: atomic, so a PR
+#                                  copying it never catches it half-updated
 #   pull_request opened/synced  -> copy the default branch's graph if the PR has none, move it
 #                                  to the PR's head, refresh its expiry, select tests
 #   pull_request closed         -> delete the PR's graph
@@ -34,8 +36,16 @@ case "$EVENT:$EVENT_ACTION" in
       echo "Not the default branch; nothing to do."; exit 0
     fi
     out graph "$main_graph"
-    at_head "$main_graph"
-    AURYN_GRAPH="$main_graph" auryn coverage collect --path .
+    stage="${main_graph}__staging"
+    if exists "$main_graph"; then
+      auryn graph copy "$main_graph" "$stage" --replace --expire 1d  # a failed run leaves no litter
+    else
+      auryn graph delete "$stage" --missing-ok
+    fi
+    at_head "$stage"
+    AURYN_GRAPH="$stage" auryn coverage collect --path .
+    exists "$main_graph" || auryn graph expire "$stage" 1d
+    auryn graph rename "$stage" "$main_graph" --replace
     ;;
   pull_request:closed|pull_request_target:closed)
     auryn graph delete "$pr_graph" --missing-ok
