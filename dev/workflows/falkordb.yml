@@ -21,9 +21,15 @@ jobs:
           submodules: recursive
       - name: Trust the copied checkout (act copies files owned by this Mac's user; jobs run as root)
         run: git config --global --add safe.directory '*'
-      - name: Build tools for the native dependencies (GraphBLAS, LAGraph, RediSearch)
+      - name: Build tools for the native dependencies (as FalkorDB's .devcontainer)
         if: github.event.action != 'closed'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake libomp-dev libssl-dev >/dev/null
+        run: |
+          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh && chmod +x /tmp/llvm.sh
+          sudo /tmp/llvm.sh 23 >/dev/null
+          sudo apt-get install -y -qq cmake zlib1g-dev libzstd-dev libssl-dev libomp-23-dev \
+            libc++-23-dev libc++abi-23-dev libpolly-23-dev >/dev/null
+          echo "CC=clang-23" >> "$GITHUB_ENV"; echo "CXX=clang++-23" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=/usr/lib/llvm-23/lib" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@stable
         if: github.event.action != 'closed'
         with:
