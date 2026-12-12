@@ -32,9 +32,10 @@ jobs:
           echo "CC=clang-23" >> "$GITHUB_ENV"; echo "CXX=clang++-23" >> "$GITHUB_ENV"
           echo "LIBCLANG_PATH=/usr/lib/llvm-23/lib" >> "$GITHUB_ENV"
           echo "LD_LIBRARY_PATH=/usr/lib/llvm-23/lib" >> "$GITHUB_ENV"   # the test binaries link its libomp
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         if: github.event.action != 'closed'
         with:
+          toolchain: "1.100.1"   # what FalkorDB builds with here; older ones fail to compile it
           components: llvm-tools-preview
       - id: auryn
         uses: FalkorDB/auryn-action@v1
