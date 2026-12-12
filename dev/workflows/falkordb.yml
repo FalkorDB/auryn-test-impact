@@ -19,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
+      - name: Trust the copied checkout (act copies files owned by this Mac's user; jobs run as root)
+        run: git config --global --add safe.directory '*'
       - name: Build tools for the native dependencies (GraphBLAS, LAGraph, RediSearch)
         if: github.event.action != 'closed'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake libomp-dev libssl-dev >/dev/null

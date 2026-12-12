@@ -25,12 +25,25 @@ if [ "$project" != sample ]; then
   git for-each-ref --format='%(refname)' refs/remotes | xargs -n1 git update-ref -d
   git update-ref refs/remotes/origin/main main
   git branch -f feature "$(git rev-list --first-parent --reverse main.."$tip" | head -1)"
-  if [ -f .gitmodules ]; then  # fill submodules from the source checkout's own, no network
-    git submodule init -q
-    for sm in $(git config --file .gitmodules --get-regexp 'submodule\..*\.path' | awk '{print $2}'); do
-      [ -e "$src/$sm/.git" ] && git config "submodule.$sm.url" "$src/$sm"
+  fill() {  # $1 = repo dir, $2 = the same repo in the source checkout: submodules from there, no network
+    [ -f "$1/.gitmodules" ] || return 0
+    git -C "$1" submodule init -q
+    for sm in $(git -C "$1" config --file .gitmodules --get-regexp 'submodule\..*\.path' | awk '{print $2}'); do
+      [ -e "$2/$sm/.git" ] || continue
+      git -C "$1" config "submodule.$sm.url" "$2/$sm"
+      git -C "$1" -c protocol.file.allow=always submodule update -q -- "$sm"
+      fill "$1/$sm" "$2/$sm"
     done
-    git -c protocol.file.allow=always submodule update -q --recursive
+  }
+  if [ -f .gitmodules ]; then
+    fill "$repo" "$src"
+    # act copies the checkout without .git/modules: give every submodule (nested ones too, deepest
+    # first) a .git folder of its own, copied from where its .git file points
+    find . -mindepth 2 -name .git -type f | awk -F/ '{print NF, $0}' | sort -rn | cut -d' ' -f2- |
+    while read -r f; do
+      d=$(dirname "$f"); g=$(git -C "$d" rev-parse --absolute-git-dir)
+      rm "$f" && cp -R "$g" "$f" && git config --file "$f/config" --unset core.worktree || true
+    done
   fi
   echo "$project at $repo"; git log --oneline --first-parent -"$((back + 1))" "$tip"
   echo "main = $(git rev-parse --short main), feature = $(git rev-parse --short feature)"
