@@ -69,7 +69,7 @@ case "$EVENT:$EVENT_ACTION" in
     echo "$sel"
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
     all=$(jq -r 'if (.run_all | length) > 0 then "true" else "false" end' <<<"$sel")
-    tests=$(jq -r '.tests | keys | join(" ")' <<<"$sel")
+    tests=$(jq -r 'if (.run_all | length) > 0 then "" else (.tests | keys | join(" ")) end' <<<"$sel")
     out run-all "$all"
     out tests "$tests"
     {
