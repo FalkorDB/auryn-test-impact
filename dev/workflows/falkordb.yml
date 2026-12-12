@@ -19,6 +19,11 @@ jobs:
       FALKORDB_DEPS_CACHE: /dev-cache/falkordb-deps-trixie   # dev: native deps built once, kept across runs
       LIBCLANG_PATH: /usr/lib/llvm-23/lib                    # bindgen (RediSearch)
       RUSTDOCFLAGS: "-C link-arg=-Wl,--allow-multiple-definition"   # as FalkorDB's CI, for doctests
+      # Link with lld, as Rust does by default on x86_64 Linux (FalkorDB's CI). On arm64 (this Mac's
+      # Docker) Rust uses GNU ld, which with rustc's --as-needed drops the -lstdc++ graph/build.rs
+      # emits before the RediSearch archives that need it.
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: clang-23
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C link-arg=-fuse-ld=lld"
     steps:
       - uses: actions/checkout@v4
         with:
