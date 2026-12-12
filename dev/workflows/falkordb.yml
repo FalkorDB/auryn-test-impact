@@ -43,6 +43,7 @@ jobs:
           TESTS: ${{ steps.auryn.outputs.tests }}
           ALL: ${{ steps.auryn.outputs.run-all }}
         run: |
+          set -o pipefail   # the grep below must not hide a failing test run
           # ids are <file>::<test fn>; cargo filters by substring of the test path, so the bare
           # names select a superset (a same-named test elsewhere runs too)
           if [ "$ALL" = true ]; then cargo test --workspace

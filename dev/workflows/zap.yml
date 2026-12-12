@@ -31,6 +31,7 @@ jobs:
           TESTS: ${{ steps.auryn.outputs.tests }}
           ALL: ${{ steps.auryn.outputs.run-all }}
         run: |
+          set -o pipefail   # the grep below must not hide a failing test run
           # ids are <package dir>::<Test>; run each package's tests by name
           if [ "$ALL" = true ]; then go test ./...
           elif [ -n "$TESTS" ]; then
