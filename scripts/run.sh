@@ -64,7 +64,8 @@ case "$EVENT:$EVENT_ACTION" in
     auryn graph expire "$pr_graph" "$TTL"
     base="origin/$DEFAULT_BRANCH"
     git rev-parse --verify -q "$base" >/dev/null || base="$DEFAULT_BRANCH"
-    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --merge-base "$base" --json)
+    # commit to commit: a diff against the working tree would look inside every submodule
+    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --merge-base "$base" --head "$(git rev-parse HEAD)" --json)
     echo "$sel"
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
     all=$(jq -r 'if (.run_all | length) > 0 then "true" else "false" end' <<<"$sel")
