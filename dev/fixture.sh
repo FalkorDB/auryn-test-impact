@@ -25,6 +25,13 @@ if [ "$project" != sample ]; then
   git for-each-ref --format='%(refname)' refs/remotes | xargs -n1 git update-ref -d
   git update-ref refs/remotes/origin/main main
   git branch -f feature "$(git rev-list --first-parent --reverse main.."$tip" | head -1)"
+  if [ -f .gitmodules ]; then  # fill submodules from the source checkout's own, no network
+    git submodule init -q
+    for sm in $(git config --file .gitmodules --get-regexp 'submodule\..*\.path' | awk '{print $2}'); do
+      [ -e "$src/$sm/.git" ] && git config "submodule.$sm.url" "$src/$sm"
+    done
+    git -c protocol.file.allow=always submodule update -q --recursive
+  fi
   echo "$project at $repo"; git log --oneline --first-parent -"$((back + 1))" "$tip"
   echo "main = $(git rev-parse --short main), feature = $(git rev-parse --short feature)"
   exit 0

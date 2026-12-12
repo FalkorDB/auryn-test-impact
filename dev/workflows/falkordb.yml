@@ -18,6 +18,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          submodules: recursive
+      - name: Build tools for the native dependencies (GraphBLAS, LAGraph, RediSearch)
+        if: github.event.action != 'closed'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq cmake libomp-dev libssl-dev >/dev/null
       - uses: dtolnay/rust-toolchain@stable
         if: github.event.action != 'closed'
         with:
@@ -27,6 +31,7 @@ jobs:
         with:
           falkordb-host: ${{ vars.FALKORDB_HOST }}
           auryn-wheels: ${{ vars.AURYN_WHEELS }}
+          runners: cargo   # the pytest flow tests need a running server
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:

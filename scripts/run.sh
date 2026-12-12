@@ -43,7 +43,8 @@ case "$EVENT:$EVENT_ACTION" in
       auryn graph delete "$stage" --missing-ok
     fi
     at_head "$stage"
-    AURYN_GRAPH="$stage" auryn coverage collect --path .
+    only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+    AURYN_GRAPH="$stage" auryn coverage collect --path . ${only[@]+"${only[@]}"}
     exists "$main_graph" || auryn graph expire "$stage" 1d
     auryn graph rename "$stage" "$main_graph" --replace
     ;;
