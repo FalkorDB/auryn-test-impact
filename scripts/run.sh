@@ -79,8 +79,20 @@ case "$EVENT:$EVENT_ACTION" in
       if [ "$all" = true ]; then
         echo "The whole suite: $(jq -r '.run_all | join(", ")' <<<"$sel") changed."
       else
-        echo "$(jq '.tests | length' <<<"$sel") tests selected:"
-        jq -r '.tests | to_entries[] | "- `\(.key)`: \(.value | join("; "))"' <<<"$sel"
+        # The count and why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
+        echo "**$(jq '.tests | length' <<<"$sel") tests selected**"
+        echo
+        jq -r '[.tests[] | .[0] | if test("^covers ") then "run the changed code"
+                 elif test("outside any function") then "a change outside a function, in a file they run"
+                 elif test(" changed$") then "a changed file they run"
+                 else . end]
+               | group_by(.) | map({r: .[0], n: length}) | sort_by(-.n)[] | "- \(.n): \(.r)"' <<<"$sel"
+        echo
+        echo "<details><summary>The tests</summary>"
+        echo
+        jq -r '.tests | to_entries | .[:500][] | "- `\(.key)`: \(.value | join("; "))"' <<<"$sel"
+        jq -r '.tests | length | if . > 500 then "- … and \(. - 500) more (all of them are in the step log)" else empty end' <<<"$sel"
+        echo "</details>"
       fi
     } >> "$GITHUB_STEP_SUMMARY"
     ;;

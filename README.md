@@ -18,23 +18,35 @@ then only the tests Auryn selected. These are the averages per commit:
 | [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 3,017 tests | 26 min | 32 s | 10 min | **58%** |
 | [zap](https://github.com/uber-go/zap) (Go) | 257 tests | 2 s | 1 s | under 1 s | 46% |
 
-- **Auryn's step** updates the graph and picks the tests. Installing Auryn adds about 20 s more.
+- **Auryn's step** updates the graph and picks the tests. Installing Auryn adds about 3 s.
 - **0 tests missed:** every test that needed to run was selected.
 - **On a single commit the gap can be much larger.** On FalkorDB #4163, 7 of its 3,005 tests ran in
   3.5 s, instead of the 24 min full run.
 - **zap's whole suite runs in 2 s,** so there's little to save: the action pays off on slow suites.
-- **Not counted:** 24 more commits changed a build file, so they ran the full suite.
 
-## When it runs more than it has to
+## Safety
 
-The action prefers running extra tests to missing one:
+A skipped test that should have run is a bug that reaches your main branch, so when the action
+isn't sure, it runs more:
 
-- A test that is new or changed always runs.
-- A test that failed last time runs again.
-- A change to a build file (`pyproject.toml`, `go.mod`, `Cargo.toml`, a lock file, a `Makefile`…) or to a git
-  submodule runs the whole suite (`run-all` is `true`).
-- A change to a config or data file in a subfolder runs the tests under that folder.
-- A change that touches only comments, blank lines or docstrings runs nothing.
+- **Coverage is recorded, not guessed.** Every push to the default branch runs each test on its own
+  and records the exact lines it executes. A test is skipped only when none of those lines changed.
+- **A new or changed test always runs.**
+- **A test that failed last time runs again,** until it passes.
+- **The whole suite runs** when the change could affect any test:
+  - a build or dependency file changed (`pyproject.toml`, `go.mod`, `Cargo.toml`, a lock file, a `Makefile`…);
+  - a git submodule moved to another commit;
+  - any other file at the top of the repository changed, other than documentation, licences and
+    lint settings.
+
+  In that case the action sets `run-all` to `true` and leaves `tests` empty. Your workflow runs its
+  usual command (`pytest`, `go test ./...`, `cargo test`); it doesn't get a list of every test.
+- **A config or data file in a subfolder** runs every test under that folder.
+- **If the action itself fails,** for example because it can't reach FalkorDB, the workflow in
+  [step 3](#3-add-the-workflow) runs the whole suite.
+
+Keep a full-suite run somewhere as well, for example nightly or on merge. It catches anything
+that coverage can't see, such as a test that depends on timing or on another test's leftovers.
 
 ## What's supported
 
@@ -102,6 +114,7 @@ jobs:
 
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
+        continue-on-error: true           # if Auryn fails, the next step runs everything
         with:
           falkordb-host: ${{ vars.FALKORDB_HOST }}
           falkordb-password: ${{ secrets.FALKORDB_PASSWORD }}
@@ -110,7 +123,7 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
           TESTS: ${{ steps.auryn.outputs.tests }}
-          ALL: ${{ steps.auryn.outputs.run-all }}
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all == 'true' }}
         run: |
           if [ "$ALL" = true ]; then pytest
           elif [ -n "$TESTS" ]; then pytest $TESTS
@@ -158,18 +171,18 @@ Until this has run once, pull requests fail with *"No graph for main yet"*.
 
 ### 5. Open a pull request
 
-The **Run the selected tests** step runs only the affected tests. The job's summary page lists
-them, with the reason each one was picked:
+The **Run the selected tests** step runs only the affected tests. The job's summary page says how
+many, and why:
 
 ```
-### Auryn test impact
-14 tests selected:
-- `networkx/algorithms/tests/test_distance_measures.py::TestResistanceDistance::test_resistance_distance_empty`: covers resistance_distance
-- …
+14 tests selected
+- 14: run the changed code
+▸ The tests
 ```
+
+The list itself is folded under **The tests**, with the reason each one was picked.
 
 When you're confident in the selection, make this job a required check in your branch protection.
-Keep a full-suite run somewhere, for example nightly or on merge, as a safety net.
 
 ## How it works
 
@@ -180,6 +193,8 @@ Keep a full-suite run somewhere, for example nightly or on merge, as a safety ne
   moves to the PR's latest commit, so pull requests never see each other's changes. Tests are
   selected from the diff between the PR and the commit it branched off. The copy expires after
   `pr-graph-ttl` without a run, and is deleted when the PR closes.
+- **Selection:** a test runs when the lines it executed changed. A change that touches only
+  comments, blank lines or docstrings can't change any test's outcome, so it runs nothing.
 
 ## Inputs and outputs
 

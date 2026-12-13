@@ -29,7 +29,7 @@ inputs:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
     default: ""
   python:
-    description: Python 3.12+ used to install Auryn into its own virtualenv.
+    description: Python 3.12+ for Auryn's own virtualenv. uv downloads one if this isn't 3.12+.
     default: python3
   auryn-version:
     description: falkordb-auryn version from PyPI (empty = latest).
@@ -50,6 +50,10 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v10.4.2   # an exact version: setup-uv publishes no moving major tag
+      with:
+        enable-cache: false   # restoring a cache costs more than uv's ~3 s install
     - name: Install Auryn
       shell: bash
       env:
