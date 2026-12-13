@@ -228,8 +228,21 @@ password-protected instance.
 
 ## Custom runners
 
-Runners are detected from `pytest.ini`/`pyproject.toml`/`conftest.py`, `go.mod` and `Cargo.toml`.
-To pick them yourself, or to add one the action doesn't know, add `.auryn/tests.toml`:
+Runners are detected from `go.mod`, `Cargo.toml` and a pytest configuration: `pytest.ini`,
+`pytest.toml`, `[tool.pytest]` or `[tool.pytest.ini_options]` in `pyproject.toml`, `[tool:pytest]` in
+`setup.cfg`, `[pytest]` in `tox.ini`, or a `conftest.py` at the top of the repository. A Python project
+with none of these (pytest running on its defaults, or a `unittest` suite pytest can run) names its
+runner in `.auryn/tests.toml`:
+
+```toml
+[[runner]]
+kind = "pytest"
+```
+
+When no runner is found, the push to the default branch fails the action's step (the job goes on)
+and builds no graph, so pull requests keep running the whole suite.
+
+To pick runners yourself, or to add one the action doesn't know, list them in `.auryn/tests.toml`:
 
 ```toml
 [[runner]]

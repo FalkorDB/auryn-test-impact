@@ -190,6 +190,8 @@ case "$EVENT:$EVENT_ACTION" in
       echo "### Auryn test impact"
       if $all; then
         echo "The whole suite: $why."
+      elif [ ! -s "$list" ]; then
+        echo "**No tests selected:** no test runs the code this pull request changes."
       else
         # The count and why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
         echo "**$(jq '.tests | length' <<<"$sel") tests selected**"
