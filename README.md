@@ -9,20 +9,23 @@ skips the rest. The graph lives in your repository's Actions cache: there is no 
 
 ## What it saves
 
-We replayed 139 real commits from three open-source projects. Each commit ran its full test suite,
+We replayed 79 real commits from three open-source projects. Each commit ran its full test suite,
 then only the tests Auryn selected. These are the averages per commit:
 
 | Project | Suite | Full run | Auryn's step | Selected tests | Time saved |
 |---|---|---|---|---|---|
-| [networkx](https://github.com/networkx/networkx) (Python) | 4,995 tests | 5 min | 4 s | 23 s | **91%** |
-| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 3,017 tests | 26 min | 32 s | 10 min | **58%** |
-| [zap](https://github.com/uber-go/zap) (Go) | 257 tests | 2 s | 1 s | under 1 s | 46% |
+| [networkx](https://github.com/networkx/networkx) (Python) | 4,995 tests | 5 min | 1 s | 23 s | **92%** |
+| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 3,017 tests | 26 min | 9 s | 10 min | **59%** |
+| [Prometheus](https://github.com/prometheus/prometheus) (Go) | 2,236 tests | 29 min | 4 s | 8 min | **73%** |
 
-- **Auryn's step** updates the graph and picks the tests. Installing Auryn adds a few seconds (with uv; 5–7 s measured here).
+- **Auryn's step** updates the graph and picks the tests, measured with the current version.
+  Installing Auryn adds a few seconds (with uv; 5–7 s measured here).
 - **0 tests missed:** every test that needed to run was selected.
 - **On a single commit the gap can be much larger.** On FalkorDB #4163, 7 of its 3,005 tests ran in
-  3.5 s, instead of the 24 min full run.
-- **zap's whole suite runs in 2 s,** so there's little to save: the action pays off on slow suites.
+  3.5 s, instead of the 24 min full run. On a Prometheus text-parser fix, 15 of 2,242 tests ran in
+  under a second.
+- **A commit that changes a dependency file runs everything,** as described under [Safety](#safety).
+  Prometheus's 3 dependency bumps did; its row leaves them out.
 
 ## Safety
 
@@ -98,7 +101,7 @@ jobs:
         if: github.event.action != 'closed'
         with:
           python-version: "3.12"
-      - run: pip install -e . pytest pytest-cov
+      - run: pip install -e . pytest pytest-cov pytest-xdist
         if: github.event.action != 'closed'
 
       - id: auryn
@@ -116,8 +119,8 @@ jobs:
           else echo "No tests affected."; fi
 ```
 
-The plain checkout is enough: the action fetches the one or two other commits it compares
-against, without their history. The setup steps install what your tests need, as your current workflow already does. Only the last
+The plain checkout is enough: Auryn reads it in place, and fetches the commits it compares against
+(the graph's last commit and, on a pull request, its base) without their history. The setup steps install what your tests need, as your current workflow already does. Only the last
 step changes between languages:
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
@@ -151,8 +154,9 @@ cargo matches test names as substrings, so a test elsewhere with the same name a
 ### 2. Merge it to the default branch
 
 The first push to the default branch builds the graph and records every test's coverage. That run
-is several times slower than your normal suite (networkx: about 11 minutes instead of 1–2), and so
-is the nightly one. Each later push updates only what changed and runs only the tests it affects.
+is slower than your normal suite, because it records each test's coverage apart, and so is the
+nightly one. With `pytest-xdist` installed it runs on every core: networkx takes about 2½ minutes
+on a 4-core runner, instead of 11 on one. Each later push updates only what changed and runs only the tests it affects.
 
 Until this has run once, pull requests run the whole suite.
 
