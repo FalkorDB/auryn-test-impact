@@ -151,7 +151,7 @@ case "$EVENT:$EVENT_ACTION" in
       exit 0
     }
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
-      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. The next push to $DEFAULT_BRANCH builds it."
+      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)."
     fi
     $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL"
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)

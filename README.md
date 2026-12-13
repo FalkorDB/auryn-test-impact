@@ -36,7 +36,9 @@ isn't sure, it runs more:
   each one executes: on every push to the default branch, the tests that push affects; nightly,
   all of them. A test is skipped only when none of its lines changed.
 - **A new or changed test always runs.**
-- **A test that failed last time runs again,** until it passes.
+- **A test that failed last time runs again,** until it passes. That includes a test that fails
+  only in your CI environment (a missing tool, running as root): fix or skip it there, or it runs
+  on every pull request.
 - **The whole suite runs** when the change could affect any test:
   - a build or dependency file changed (`pyproject.toml`, `go.mod`, `Cargo.toml`, a lock file, a `Makefile`…);
   - a git submodule moved to another commit;
@@ -120,10 +122,18 @@ jobs:
 ```
 
 The plain checkout is enough: Auryn reads it in place, and fetches the commits it compares against
-(the graph's last commit and, on a pull request, its base) without their history. The setup steps install what your tests need, as your current workflow already does. Only the last
-step changes between languages:
+(the graph's last commit and, on a pull request, its base) without their history. The setup steps
+install what your tests need, as your current workflow already does. For Go and Rust, the setup
+and the last step change:
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
+
+```yaml
+      - uses: actions/setup-go@v5
+        if: github.event.action != 'closed'
+        with:
+          go-version-file: go.mod
+```
 
 ```yaml
         run: |
@@ -139,7 +149,12 @@ step changes between languages:
 
 <details><summary><b>Rust</b>: test ids are <code>path/file.rs::module::test_fn</code></summary>
 
-Install the coverage tools in the setup step: `rustup component add llvm-tools-preview`.
+```yaml
+      - uses: dtolnay/rust-toolchain@stable
+        if: github.event.action != 'closed'
+        with:
+          components: llvm-tools-preview      # the coverage tools
+```
 
 ```yaml
         run: |
