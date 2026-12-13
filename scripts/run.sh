@@ -27,7 +27,27 @@ out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 # records the commit (`ingest dir`/`sync` record a content hash, which git can't compare).
 # It reads the commit's git tree, where a submodule is only a pointer to a commit: dependencies
 # pulled in as submodules never enter the graph (a submodule bump still selects every test).
+# The checkout may be shallow (fetch-depth 1): the commits the action diffs against are fetched by
+# id, one commit each, without file contents (a diff reads the few files it needs).
+have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+fetch() { have "$1" || git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/dev/null || have "$1"; }
+synced() {  # the commit graph $1 was last updated to (empty if none)
+  auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .commit // empty' | head -1 || true
+}
+
 at_head() {  # $1 = graph
+  local at; at=$(synced "$1")
+  # Delta sync diffs the graph's commit against HEAD. If that commit can't be had (force-pushed
+  # away), the graph is dropped and rebuilt from the default branch's, rather than synced blind.
+  if [ -n "$at" ] && ! fetch "$at"; then
+    echo "::notice::$1 was at $at, which is gone; starting it again from $main_graph."
+    if [ "$1" != "$main_graph" ] && exists "$main_graph"; then
+      auryn graph copy "$main_graph" "$1" --replace --expire "$TTL"
+      at=$(synced "$1"); [ -z "$at" ] || fetch "$at" || auryn graph delete "$1" --missing-ok
+    else
+      auryn graph delete "$1" --missing-ok
+    fi
+  fi
   AURYN_GRAPH="$1" auryn ingest repo . --ref "$(git rev-parse HEAD)" --project-name "$project" \
     --trigger manual --deep off
 }
@@ -64,10 +84,20 @@ case "$EVENT:$EVENT_ACTION" in
     fi
     at_head "$pr_graph"
     auryn graph expire "$pr_graph" "$TTL"
-    base="origin/$DEFAULT_BRANCH"
-    git rev-parse --verify -q "$base" >/dev/null || base="$DEFAULT_BRANCH"
+    head=$(git rev-parse HEAD)
+    if [ "$head" = "$PR_HEAD_SHA" ]; then
+      # The workflow checked out the PR branch itself: its changes are those since it branched off.
+      # git finds the merge base when the history is there; else GitHub's compare API does.
+      base=$(git merge-base "$BASE_SHA" HEAD 2>/dev/null || curl -fsS -H "Authorization: Bearer $TOKEN" \
+        "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$head" | jq -r .merge_base_commit.sha)
+    else
+      # actions/checkout's default: GitHub's merge of the PR into the base branch, whose changes
+      # are exactly what it adds to the base branch's tip. No history needed.
+      base=$BASE_SHA
+    fi
+    fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule
-    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --merge-base "$base" --head "$(git rev-parse HEAD)" --json)
+    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json)
     echo "$sel"
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
     all=$(jq -r 'if (.run_all | length) > 0 then "true" else "false" end' <<<"$sel")

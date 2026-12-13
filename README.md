@@ -102,9 +102,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0                  # the history, to find where the PR branched off...
-          filter: blob:none               # ...without downloading every old version of every file
 
       - uses: actions/setup-python@v5
         if: github.event.action != 'closed'
@@ -131,7 +128,8 @@ jobs:
           else echo "No tests affected."; fi
 ```
 
-The setup steps install what your tests need, as your current workflow already does. Only the last
+The plain checkout is enough: the action fetches the one or two other commits it compares
+against, without their history. The setup steps install what your tests need, as your current workflow already does. Only the last
 step changes between languages:
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
@@ -232,8 +230,6 @@ format = "lcov"                           # lcov | cobertura | go
 ## Limits
 
 - **Pull requests from forks** get no secrets, so they can't reach a password-protected FalkorDB.
-- **Coverage comes from the default branch.** A test that fails only on a pull request isn't
-  remembered yet.
 - **Test ids are file-based** (`path::test`). For Go and Rust, the workflow turns them into the
   runner's own arguments, as shown in step 3.
 

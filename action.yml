@@ -25,6 +25,9 @@ inputs:
   default-branch:
     description: The branch whose graph pull requests start from.
     default: ${{ github.event.repository.default_branch }}
+  github-token:
+    description: Used only to ask GitHub for a pull request's merge base when the workflow checks out the PR branch itself (not the default merge commit) with no history.
+    default: ${{ github.token }}
   runners:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
     default: ""
@@ -77,4 +80,7 @@ runs:
         EVENT: ${{ github.event_name }}
         EVENT_ACTION: ${{ github.event.action }}
         PR: ${{ github.event.pull_request.number }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        TOKEN: ${{ inputs.github-token }}
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
