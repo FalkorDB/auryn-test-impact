@@ -1,5 +1,5 @@
 # The workflow a user would add to their repo. In dev, act runs it from here (-W) and maps
-# FalkorDB/auryn-action@v1 to this folder.
+# FalkorDB/auryn-test-impact@v1 to this folder.
 name: tests
 on:
   push:
@@ -23,7 +23,7 @@ jobs:
       - run: pip install pytest pytest-cov
         if: github.event.action != 'closed'
       - id: auryn
-        uses: FalkorDB/auryn-action@v1
+        uses: FalkorDB/auryn-test-impact@v1
         with:
           falkordb-host: ${{ vars.FALKORDB_HOST }}
           auryn-wheels: ${{ vars.AURYN_WHEELS }}
