@@ -185,9 +185,8 @@ The list itself is folded under **The tests**, with the reason each one was pick
 
 ## How it works
 
-- **Default branch:** every push copies the default branch's graph, updates the copy to the new
-  commit (only the files that changed), records coverage, then swaps the copy in at once. A pull
-  request that reads the graph meanwhile never sees it half-updated.
+- **Default branch:** every push updates the graph to the new commit, reading only the files that
+  changed, and records the tests' coverage.
 - **Pull requests:** each one gets its own copy of the default branch's graph. On every push the copy
   moves to the PR's latest commit, so pull requests never see each other's changes. Tests are
   selected from the diff between the PR and the commit it branched off. The copy expires after
