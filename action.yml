@@ -60,10 +60,12 @@ runs:
   using: composite
   steps:
     - name: Install uv
+      if: "!(inputs.falkordb-host == '' && github.event.action == 'closed')"   # closing needs only the cache API
       uses: astral-sh/setup-uv@v10.4.2   # an exact version: setup-uv publishes no moving major tag
       with:
         enable-cache: false   # restoring a cache costs more than uv's ~3 s install
     - name: Install Auryn
+      if: "!(inputs.falkordb-host == '' && github.event.action == 'closed')"
       shell: bash
       env:
         PY: ${{ inputs.python }}
