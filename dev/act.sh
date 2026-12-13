@@ -5,6 +5,8 @@
 #   dev/act.sh pr-sync  [project]   a new push to PR #1 (a real project: the next upstream commit)
 #   dev/act.sh pr-close [project]   PR #1 closed (deletes its graph)
 # project: sample (default), zap, networkx. Extra arguments go to act (e.g. -v).
+# DEV_BACKEND=server uses the dev FalkorDB container; the default is the embedded FalkorDB, its
+# graph kept in act's local Actions cache (dev/cache/actions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(dirname "$here")"
 kind="${1:?push|pr-open|pr-sync|pr-close}"; shift
@@ -53,6 +55,7 @@ exec act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
   -P "ubuntu-latest=$image" --pull=false \
   --network auryn-dev \
   --container-options "-v $here/wheels:/auryn-wheels:ro -v $here/cache:/dev-cache" \
-  --var FALKORDB_HOST=falkordb --var AURYN_WHEELS=/auryn-wheels \
+  $( [ "${DEV_BACKEND:-embedded}" = server ] && echo --var FALKORDB_HOST=falkordb ) --var AURYN_WHEELS=/auryn-wheels \
+  --cache-server-path "$here/cache/actions" \
   --local-repository "FalkorDB/auryn-test-impact@v1=$root" \
   "$@"

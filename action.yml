@@ -1,9 +1,9 @@
 name: Auryn test impact
-description: Pick the tests a pull request affects, from a code graph kept per branch in FalkorDB.
+description: Pick the tests a pull request affects, from a code graph kept in the GitHub Actions cache (or a FalkorDB server).
 inputs:
   falkordb-host:
-    description: FalkorDB host.
-    required: true
+    description: A FalkorDB server to keep the graphs on. Empty (the default) = an embedded FalkorDB, its graph kept in the GitHub Actions cache.
+    default: ""
   falkordb-port:
     description: FalkorDB port.
     default: "6379"
@@ -17,16 +17,16 @@ inputs:
     description: Connect over TLS.
     default: "false"
   graph:
-    description: The default branch's graph name. Pull requests get <graph>__pr-<number>.
+    description: The graph's name (and its cache key's). With a FalkorDB server, pull requests get <graph>__pr-<number>.
     default: ${{ github.repository }}
   pr-graph-ttl:
-    description: Delete a pull request's graph this long after its last run (7d, 12h, seconds).
+    description: With a FalkorDB server, delete a pull request's graph this long after its last run (7d, 12h, seconds). The cache expires entries by itself.
     default: 7d
   default-branch:
     description: The branch whose graph pull requests start from.
     default: ${{ github.event.repository.default_branch }}
   github-token:
-    description: Used only to ask GitHub for a pull request's merge base when the workflow checks out the PR branch itself (not the default merge commit) with no history.
+    description: "To delete the graph's older cache entries (needs 'actions: write'; without it they expire by themselves) and, when the workflow checks out the PR branch itself with no history, to ask GitHub for the merge base."
     default: ${{ github.token }}
   runners:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
@@ -63,7 +63,18 @@ runs:
         PY: ${{ inputs.python }}
         VERSION: ${{ inputs.auryn-version }}
         WHEELS: ${{ inputs.auryn-wheels }}
+        EMBEDDED: ${{ inputs.falkordb-host == '' }}
       run: '"$GITHUB_ACTION_PATH/scripts/install.sh"'
+    # Embedded: the newest graph this run may see. GitHub scopes the cache: a pull request finds
+    # its own entries, else the base branch's -- never another pull request's.
+    - name: Restore the graph
+      id: restore
+      if: inputs.falkordb-host == '' && github.event.action != 'closed'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/auryn-graph
+        key: auryn-graph-1-${{ inputs.graph }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: auryn-graph-1-${{ inputs.graph }}-
     - name: Select tests
       id: run
       shell: bash
@@ -74,6 +85,7 @@ runs:
         FDB_PASS: ${{ inputs.falkordb-password }}
         FDB_SSL: ${{ inputs.falkordb-ssl }}
         GRAPH: ${{ inputs.graph }}
+        GRAPH_DIR: ${{ runner.temp }}/auryn-graph
         TTL: ${{ inputs.pr-graph-ttl }}
         RUNNERS: ${{ inputs.runners }}
         DEFAULT_BRANCH: ${{ inputs.default-branch }}
@@ -84,3 +96,21 @@ runs:
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         TOKEN: ${{ inputs.github-token }}
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
+    - name: Save the graph
+      if: steps.run.outputs.save == 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/auryn-graph
+        key: auryn-graph-1-${{ inputs.graph }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    # Keep one entry per branch or pull request: the cache is the repository's, shared with its
+    # other caches, and GitHub evicts the oldest first when it fills.
+    - name: Delete older graph entries
+      if: inputs.falkordb-host == '' && (steps.run.outputs.save == 'true' || github.event.action == 'closed')
+      continue-on-error: true
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.github-token }}
+        PREFIX: auryn-graph-1-${{ inputs.graph }}-
+        KEEP: ${{ steps.run.outputs.save == 'true' && format('auryn-graph-1-{0}-{1}-{2}-{3}', inputs.graph, github.sha, github.run_id, github.run_attempt) || '' }}
+        REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.ref }}
+      run: '"$GITHUB_ACTION_PATH/scripts/tidy.sh"'

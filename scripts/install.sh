@@ -7,9 +7,11 @@ venv="$RUNNER_TEMP/auryn-venv"
 uv venv --quiet --python "$("$PY" -c 'import sys; print(sys.executable if sys.version_info >= (3, 12) else "3.12")' 2>/dev/null || echo 3.12)" "$venv"
 if [ -n "$WHEELS" ]; then
   # Development: wheels built from a local checkout (dev/build-wheels.sh).
-  VIRTUAL_ENV="$venv" uv pip install --quiet "$WHEELS"/*.whl
+  extra=(); [ "$EMBEDDED" = true ] && extra=(--find-links "$WHEELS" "auryn-core[embedded]")
+  VIRTUAL_ENV="$venv" uv pip install --quiet "$WHEELS"/*.whl ${extra[@]+"${extra[@]}"}
 else
-  VIRTUAL_ENV="$venv" uv pip install --quiet "falkordb-auryn${VERSION:+==$VERSION}"
+  pkg="falkordb-auryn"; [ "$EMBEDDED" = true ] && pkg="falkordb-auryn[embedded]"
+  VIRTUAL_ENV="$venv" uv pip install --quiet "$pkg${VERSION:+==$VERSION}"
 fi
 # Only the auryn command goes on PATH: the venv's python must not shadow the project's,
 # whose pytest `auryn coverage collect` runs.

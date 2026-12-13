@@ -1,24 +1,49 @@
 #!/usr/bin/env bash
-# DRAFT of the agreed flow -- enough to exercise the dev environment end to end.
-#   push to the default branch  -> update a staging copy of its graph (delta sync to the pushed
-#                                  commit, coverage), then rename it over the graph: atomic, so a PR
-#                                  copying it never catches it half-updated
-#   pull_request opened/synced  -> copy the default branch's graph if the PR has none, move it
-#                                  to the PR's head, refresh its expiry, select tests
-#   pull_request closed         -> delete the PR's graph
-# Not yet: re-copy when the merge base moves, carrying failure marks across a re-copy,
-# shadow mode, the first-run build of the default branch.
+# The flow, per event. Two homes for the graph:
+#   embedded (default): a FalkorDB in this job; the graph comes from the Actions cache and goes
+#     back to it. GitHub scopes the cache, so a pull request sees its own graph or the default
+#     branch's, never another pull request's.
+#   a FalkorDB server (falkordb-host): the default branch's graph, and a copy per pull request.
+# push to the default branch -> move the graph to the pushed commit, record coverage
+# pull_request opened/synced -> move the graph (its own, else the default branch's) to the PR's
+#                               commit, select tests
+# pull_request closed        -> server: delete the PR's graph (embedded: tidy.sh drops its entries)
 set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
-conn=(--host "$FDB_HOST" --port "$FDB_PORT")
-[ -n "$FDB_USER" ] && conn+=(--username "$FDB_USER")
-[ -n "$FDB_PASS" ] && conn+=(--password "$FDB_PASS")
-[ "$FDB_SSL" = true ] && conn+=(--ssl)
-auryn install -y --backend remote "${conn[@]}" --trigger manual >/dev/null
+out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+embedded=false; [ -z "$FDB_HOST" ] && embedded=true
+if $embedded; then
+  [ "$EVENT_ACTION" = closed ] && exit 0
+  mkdir -p "$AURYN_HOME"
+  # The cached graph becomes the embedded FalkorDB's database before it starts.
+  [ -f "$GRAPH_DIR/store.db" ] && cp "$GRAPH_DIR/store.db" "$AURYN_HOME/store.db"
+  auryn install -y --backend local --trigger manual >/dev/null
+else
+  conn=(--host "$FDB_HOST" --port "$FDB_PORT")
+  [ -n "$FDB_USER" ] && conn+=(--username "$FDB_USER")
+  [ -n "$FDB_PASS" ] && conn+=(--password "$FDB_PASS")
+  [ "$FDB_SSL" = true ] && conn+=(--ssl)
+  auryn install -y --backend remote "${conn[@]}" --trigger manual >/dev/null
+fi
+
+# Flush the embedded graph to disk and hand it to the save step.
+keep() {
+  $embedded || return 0
+  # SAVE writes the database and returns when it's on disk; the server dies with the job.
+  # (Stopping it takes seconds, and a stop that times out is a kill, which saves nothing.)
+  "$RUNNER_TEMP/auryn-venv/bin/python" - <<'PY'
+import json, os, pathlib, redis
+info = json.loads((pathlib.Path(os.environ["AURYN_HOME"]) / "run" / "server.json").read_text())
+redis.Redis(host="127.0.0.1", port=int(info["port"])).save()
+PY
+  mkdir -p "$GRAPH_DIR"; cp "$AURYN_HOME/store.db" "$GRAPH_DIR/store.db"
+  out save true
+}
 
 main_graph="${GRAPH//\//__}"
 pr_graph="${main_graph}__pr-${PR}"
+$embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"
 exists() { auryn graph info "$1" >/dev/null 2>&1; }
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
@@ -40,8 +65,10 @@ at_head() {  # $1 = graph
   # Delta sync diffs the graph's commit against HEAD. If that commit can't be had (force-pushed
   # away), the graph is dropped and rebuilt from the default branch's, rather than synced blind.
   if [ -n "$at" ] && ! fetch "$at"; then
-    echo "::notice::$1 was at $at, which is gone; starting it again from $main_graph."
-    if [ "$1" != "$main_graph" ] && exists "$main_graph"; then
+    echo "::notice::$1 was at $at, which is gone; starting it again."
+    if [ "$EVENT" != push ] && $embedded; then
+      gone=true; return 0   # the cache holds no other graph for this run: the caller runs everything
+    elif [ "$1" != "$main_graph" ] && exists "$main_graph"; then
       auryn graph copy "$main_graph" "$1" --replace --expire "$TTL"
       at=$(synced "$1"); [ -z "$at" ] || fetch "$at" || auryn graph delete "$1" --missing-ok
     else
@@ -58,32 +85,43 @@ case "$EVENT:$EVENT_ACTION" in
       echo "Not the default branch; nothing to do."; exit 0
     fi
     out graph "$main_graph"
-    stage="${main_graph}__staging"
-    if exists "$main_graph"; then
-      auryn graph copy "$main_graph" "$stage" --replace --expire 1d  # a failed run leaves no litter
-    else
-      auryn graph delete "$stage" --missing-ok
-    fi
-    at_head "$stage"
     only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
-    AURYN_GRAPH="$stage" auryn coverage collect --path . ${only[@]+"${only[@]}"}
-    exists "$main_graph" || auryn graph expire "$stage" 1d
-    auryn graph rename "$stage" "$main_graph" --replace
+    if $embedded; then
+      at_head "$main_graph"
+      AURYN_GRAPH="$main_graph" auryn coverage collect --path . ${only[@]+"${only[@]}"}
+      keep
+    else
+      # A staging copy renamed over the graph at the end: a PR copying it never catches it half-updated.
+      stage="${main_graph}__staging"
+      if exists "$main_graph"; then
+        auryn graph copy "$main_graph" "$stage" --replace --expire 1d  # a failed run leaves no litter
+      else
+        auryn graph delete "$stage" --missing-ok
+      fi
+      at_head "$stage"
+      AURYN_GRAPH="$stage" auryn coverage collect --path . ${only[@]+"${only[@]}"}
+      exists "$main_graph" || auryn graph expire "$stage" 1d
+      auryn graph rename "$stage" "$main_graph" --replace
+    fi
     ;;
   pull_request:closed|pull_request_target:closed)
     auryn graph delete "$pr_graph" --missing-ok
     ;;
   pull_request:*)
     out graph "$pr_graph"
-    if ! exists "$pr_graph"; then
-      if ! exists "$main_graph"; then
-        echo "::error::No graph for $DEFAULT_BRANCH yet. Run this action on a push to $DEFAULT_BRANCH first."
-        exit 1
-      fi
-      auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL"
+    everything() {  # no coverage to select from: run the whole suite
+      echo "::notice::$1"
+      out run-all true; out tests ""
+      printf '### Auryn test impact\nThe whole suite: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+      exit 0
+    }
+    if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
+      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. The next push to $DEFAULT_BRANCH builds it."
     fi
-    at_head "$pr_graph"
-    auryn graph expire "$pr_graph" "$TTL"
+    $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL"
+    gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
+    $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one."
+    $embedded || auryn graph expire "$pr_graph" "$TTL"
     head=$(git rev-parse HEAD)
     if [ "$head" = "$PR_HEAD_SHA" ]; then
       # The workflow checked out the PR branch itself: its changes are those since it branched off.
@@ -125,6 +163,7 @@ case "$EVENT:$EVENT_ACTION" in
         echo "</details>"
       fi
     } >> "$GITHUB_STEP_SUMMARY"
+    keep   # the PR's next run starts from here
     ;;
   *)
     echo "Event $EVENT is not handled."

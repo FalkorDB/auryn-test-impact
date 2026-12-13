@@ -2,10 +2,10 @@
 
 Run only the tests a pull request needs.
 
-This GitHub Action keeps a code graph of your repository in [FalkorDB](https://www.falkordb.com),
-using [Auryn](https://github.com/FalkorDB/Auryn), with the coverage of every test attached to it. On
-each pull request it reads the diff, finds the code that changed, and outputs the tests that run
-that code. Your workflow runs those tests and skips the rest.
+This GitHub Action keeps a code graph of your repository, built by [Auryn](https://github.com/FalkorDB/Auryn),
+with the coverage of every test attached to it. On each pull request it reads the diff, finds the
+code that changed, and outputs the tests that run that code. Your workflow runs those tests and
+skips the rest. The graph lives in your repository's Actions cache: there is no server to set up.
 
 ## What it saves
 
@@ -42,8 +42,9 @@ isn't sure, it runs more:
   In that case the action sets `run-all` to `true` and leaves `tests` empty. Your workflow runs its
   usual command (`pytest`, `go test ./...`, `cargo test`); it doesn't get a list of every test.
 - **A config or data file in a subfolder** runs every test under that folder.
-- **If the action itself fails,** for example because it can't reach FalkorDB, the workflow in
-  [step 3](#3-add-the-workflow) runs the whole suite.
+- **No graph to read** (the first pull request before any push, or a cache entry that expired)
+  runs the whole suite. The next push to the default branch builds the graph again.
+- **If the action itself fails,** the workflow in [step 1](#1-add-the-workflow) runs the whole suite.
 
 Keep a full-suite run somewhere as well, for example nightly or on merge. It catches anything
 that coverage can't see, such as a test that depends on timing or on another test's leftovers.
@@ -54,34 +55,15 @@ that coverage can't see, such as a test that depends on timing or on another tes
 |---|---|
 | Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), plus any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
 | Events | `push` to the default branch; `pull_request` when opened, synchronized, reopened or closed |
-| Runners | Linux GitHub-hosted or self-hosted runners with Python 3.12+ |
-| FalkorDB | Any instance the runner can reach: FalkorDB Cloud or self-hosted |
+| Runners | Linux runners, GitHub-hosted or self-hosted (x86_64 or arm64, glibc 2.34+: Ubuntu 22.04 and later) |
+| Graph storage | The repository's Actions cache, or [your own FalkorDB](#using-your-own-falkordb) |
 
 ## Set it up
 
-This takes about 10 minutes. The example uses a Python project with pytest; [step 3](#3-add-the-workflow)
+This takes a few minutes. The example uses a Python project with pytest; [step 1](#1-add-the-workflow)
 shows the change for Go and Rust.
 
-### 1. Get a FalkorDB instance
-
-The graph has to outlive each CI run, so the action needs a FalkorDB instance that stays up: a
-[FalkorDB Cloud](https://app.falkordb.cloud) instance, or your own:
-
-```sh
-docker run -d -p 6379:6379 -v falkordb-data:/data falkordb/falkordb:latest
-```
-
-Make sure GitHub's runners can reach it. With a self-hosted instance, either open the port to
-GitHub's runners or use self-hosted runners.
-
-### 2. Store the connection in the repository
-
-In the repository, go to **Settings → Secrets and variables → Actions**:
-
-- On the **Variables** tab, add `FALKORDB_HOST`, the instance's host name.
-- On the **Secrets** tab, add `FALKORDB_PASSWORD`, if the instance has a password.
-
-### 3. Add the workflow
+### 1. Add the workflow
 
 Create `.github/workflows/tests.yml`:
 
@@ -91,7 +73,11 @@ on:
   push:
     branches: [main]                      # your default branch
   pull_request:
-    types: [opened, synchronize, reopened, closed]   # "closed" deletes the PR's graph
+    types: [opened, synchronize, reopened, closed]   # "closed" clears the PR's cache entries
+
+permissions:
+  contents: read
+  actions: write                          # to replace the graph's cache entry, not pile them up
 
 concurrency:                              # one run per PR at a time
   group: tests-${{ github.event.pull_request.number || github.ref }}
@@ -113,9 +99,6 @@ jobs:
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
         continue-on-error: true           # if Auryn fails, the next step runs everything
-        with:
-          falkordb-host: ${{ vars.FALKORDB_HOST }}
-          falkordb-password: ${{ secrets.FALKORDB_PASSWORD }}
 
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
@@ -160,15 +143,15 @@ Install the coverage tools in the setup step: `rustup component add llvm-tools-p
 cargo matches test names as substrings, so a test elsewhere with the same name also runs.
 </details>
 
-### 4. Merge it to the default branch
+### 2. Merge it to the default branch
 
 The first push to the default branch builds the graph and records coverage. To do that it runs
 the whole suite **one test at a time**, so this first run takes longer than your normal suite: about
 5 minutes for networkx's 10,288 tests. Each later push to the default branch updates only what changed.
 
-Until this has run once, pull requests fail with *"No graph for main yet"*.
+Until this has run once, pull requests run the whole suite.
 
-### 5. Open a pull request
+### 3. Open a pull request
 
 The **Run the selected tests** step runs only the affected tests. The job's summary page says how
 many, and why:
@@ -185,10 +168,13 @@ The list itself is folded under **The tests**, with the reason each one was pick
 
 - **Default branch:** every push updates the graph to the new commit, reading only the files that
   changed, and records the tests' coverage.
-- **Pull requests:** each one gets its own copy of the default branch's graph. On every push the copy
-  moves to the PR's latest commit, so pull requests never see each other's changes. Tests are
-  selected from the diff between the PR and the commit it branched off. The copy expires after
-  `pr-graph-ttl` without a run, and is deleted when the PR closes.
+- **Pull requests:** each one starts from the default branch's graph and keeps its own after that,
+  moved to the PR's latest commit on every push. GitHub scopes the cache so that a pull request
+  sees its own entries and the default branch's, never another pull request's. Tests are selected
+  from the diff between the PR and the commit it branched off.
+- **The cache:** one entry per branch and pull request (a few MB; FalkorDB's graph is 17 MB).
+  Each run replaces its entry, and closing a pull request removes its entry. GitHub drops entries
+  unused for 7 days.
 - **Selection:** a test runs when the lines it executed changed. A change that touches only
   comments, blank lines or docstrings can't change any test's outcome, so it runs nothing.
 
@@ -196,12 +182,10 @@ The list itself is folded under **The tests**, with the reason each one was pick
 
 | Input | Default | |
 |---|---|---|
-| `falkordb-host` | *(required)* | FalkorDB host |
-| `falkordb-port` | `6379` | |
-| `falkordb-username`, `falkordb-password` | | If the instance requires a login |
-| `falkordb-ssl` | `false` | Connect over TLS |
-| `graph` | `owner/repo` | Name of the default branch's graph. PRs use `<graph>__pr-<n>` |
-| `pr-graph-ttl` | `7d` | Delete a PR's graph after this long without a run |
+| `graph` | `owner/repo` | The graph's name (and its cache key's) |
+| `falkordb-host` | | [Your own FalkorDB](#using-your-own-falkordb) instead of the cache |
+| `falkordb-port`, `falkordb-username`, `falkordb-password`, `falkordb-ssl` | `6379`, , , `false` | Its connection |
+| `pr-graph-ttl` | `7d` | Own FalkorDB only: delete a PR's graph after this long without a run |
 | `runners` | *(detected)* | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `default-branch` | the repository's | |
 | `auryn-version` | latest | Pin an Auryn version |
@@ -211,6 +195,24 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `tests` | Space-separated test ids to run. Empty when nothing is affected, or when `run-all` is `true` |
 | `run-all` | `true` when the change needs the whole suite |
 | `graph` | The graph this run used |
+
+## Using your own FalkorDB
+
+The cache keeps the graph private to CI. To query it from elsewhere too, for example from your
+team's coding agents through Auryn's MCP server, keep it on a [FalkorDB](https://www.falkordb.com)
+instance instead: [FalkorDB Cloud](https://app.falkordb.cloud) or your own
+(`docker run -d -p 6379:6379 -v falkordb-data:/data falkordb/falkordb:latest`), reachable from
+your runners. Add the host as a repository variable and the password as a secret, and pass them:
+
+```yaml
+        with:
+          falkordb-host: ${{ vars.FALKORDB_HOST }}
+          falkordb-password: ${{ secrets.FALKORDB_PASSWORD }}
+```
+
+The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
+deleted when it closes. Pull requests from forks get no secrets, so they can't reach a
+password-protected instance.
 
 ## Custom runners
 
@@ -229,9 +231,9 @@ format = "lcov"                           # lcov | cobertura | go
 
 ## Limits
 
-- **Pull requests from forks** get no secrets, so they can't reach a password-protected FalkorDB.
+- **Windows and Intel macOS runners** can't run the embedded FalkorDB; use your own FalkorDB there.
 - **Test ids are file-based** (`path::test`). For Go and Rust, the workflow turns them into the
-  runner's own arguments, as shown in step 3.
+  runner's own arguments, as shown in step 1.
 
 ## Developing the action
 
