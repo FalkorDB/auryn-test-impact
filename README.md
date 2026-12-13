@@ -18,7 +18,7 @@ then only the tests Auryn selected. These are the averages per commit:
 | [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 3,017 tests | 26 min | 32 s | 10 min | **58%** |
 | [zap](https://github.com/uber-go/zap) (Go) | 257 tests | 2 s | 1 s | under 1 s | 46% |
 
-- **Auryn's step** updates the graph and picks the tests. Installing Auryn adds about 3 s.
+- **Auryn's step** updates the graph and picks the tests. Installing Auryn adds a few seconds (with uv; 5–7 s measured here).
 - **0 tests missed:** every test that needed to run was selected.
 - **On a single commit the gap can be much larger.** On FalkorDB #4163, 7 of its 3,005 tests ran in
   3.5 s, instead of the 24 min full run.
