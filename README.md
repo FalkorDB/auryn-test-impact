@@ -33,8 +33,10 @@ A skipped test that should have run is a bug that reaches your main branch, so w
 isn't sure, it runs more:
 
 - **Coverage is recorded, not guessed.** The action runs the tests and records the exact lines
-  each one executes: on every push to the default branch, the tests that push affects; nightly,
-  all of them. A test is skipped only when none of its lines changed.
+  each one executes, including the code its test file runs as it's imported: on every push to the
+  default branch, the tests that push affects; nightly, all of them. A test is skipped only when
+  none of its lines changed. Code every test depends on (what runs when your package is imported)
+  runs the whole suite when it changes.
 - **A new or changed test always runs.**
 - **A test that failed last time runs again,** until it passes. That includes a test that fails
   only in your CI environment (a missing tool, running as root): fix or skip it there, or it runs
