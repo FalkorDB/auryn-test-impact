@@ -9,17 +9,21 @@ that code. Your workflow runs those tests and skips the rest.
 
 ## What it saves
 
-These numbers come from real pull requests on open-source projects, run through this action:
+We replayed 139 real commits from three open-source projects. Each commit ran its full test suite,
+then only the tests Auryn selected. These are the averages per commit:
 
-| Project | Suite | Pull request | Tests run |
-|---|---|---|---|
-| [networkx](https://github.com/networkx/networkx) (Python) | 10,288 tests | #8992, faster resistance distance | **14** |
-| [zap](https://github.com/uber-go/zap) (Go) | 269 tests | #1587, AtomicLevel content types | **3** |
-| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust) | 954 tests | #4126, B-tree page merge | **40** |
+| Project | Suite | Full run | Auryn's step | Selected tests | Time saved |
+|---|---|---|---|---|---|
+| [networkx](https://github.com/networkx/networkx) (Python) | 4,995 tests | 5 min | 4 s | 23 s | **91%** |
+| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 3,017 tests | 26 min | 32 s | 10 min | **58%** |
+| [zap](https://github.com/uber-go/zap) (Go) | 257 tests | 2 s | 1 s | under 1 s | 46% |
 
-We also replayed 165 real commits from these three projects with the full suite each time. Every
-test that needed to run was selected, with **0 missed**. On a typical commit Auryn saved 96% of the
-test time on networkx, 95% on zap and 52% on FalkorDB.
+- **Auryn's step** updates the graph and picks the tests. Installing Auryn adds about 20 s more.
+- **0 tests missed:** every test that needed to run was selected.
+- **On a single commit the gap can be much larger.** On FalkorDB #4163, 7 of its 3,005 tests ran in
+  3.5 s, instead of the 24 min full run.
+- **zap's whole suite runs in 2 s,** so there's little to save: the action pays off on slow suites.
+- **Not counted:** 24 more commits changed a build file, so they ran the full suite.
 
 ## When it runs more than it has to
 
