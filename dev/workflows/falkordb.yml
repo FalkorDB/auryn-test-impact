@@ -28,6 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          filter: blob:none
           submodules: recursive
       - name: Trust the copied checkout (act copies files owned by this Mac's user; jobs run as root)
         run: git config --global --add safe.directory '*'

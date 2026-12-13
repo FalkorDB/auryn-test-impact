@@ -103,7 +103,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0                  # needed to find where the PR branched off
+          fetch-depth: 0                  # the history, to find where the PR branched off...
+          filter: blob:none               # ...without downloading every old version of every file
 
       - uses: actions/setup-python@v5
         if: github.event.action != 'closed'
