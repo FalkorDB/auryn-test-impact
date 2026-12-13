@@ -29,8 +29,9 @@ then only the tests Auryn selected. These are the averages per commit:
 A skipped test that should have run is a bug that reaches your main branch, so when the action
 isn't sure, it runs more:
 
-- **Coverage is recorded, not guessed.** Every push to the default branch runs each test on its own
-  and records the exact lines it executes. A test is skipped only when none of those lines changed.
+- **Coverage is recorded, not guessed.** The action runs the tests and records the exact lines
+  each one executes: on every push to the default branch, the tests that push affects; nightly,
+  all of them. A test is skipped only when none of its lines changed.
 - **A new or changed test always runs.**
 - **A test that failed last time runs again,** until it passes.
 - **The whole suite runs** when the change could affect any test:
@@ -39,15 +40,17 @@ isn't sure, it runs more:
   - any other file at the top of the repository changed, other than documentation, licences and
     lint settings.
 
-  In that case the action sets `run-all` to `true` and leaves `tests` empty. Your workflow runs its
-  usual command (`pytest`, `go test ./...`, `cargo test`); it doesn't get a list of every test.
+  - the change affects 90% of the tests or more (`run-all-above`): little is left to save.
+
+  In that case the action sets `run-all` to `true` and leaves the list empty. Your workflow runs
+  its usual command (`pytest`, `go test ./...`, `cargo test`); it doesn't get a list of every test.
 - **A config or data file in a subfolder** runs every test under that folder.
 - **No graph to read** (the first pull request before any push, or a cache entry that expired)
   runs the whole suite. The next push to the default branch builds the graph again.
 - **If the action itself fails,** the workflow in [step 1](#1-add-the-workflow) runs the whole suite.
 
-Keep a full-suite run somewhere as well, for example nightly or on merge. It catches anything
-that coverage can't see, such as a test that depends on timing or on another test's leftovers.
+The nightly run in [step 1](#1-add-the-workflow) is also your full-suite run. It catches what
+coverage can't see, such as a test that depends on timing or on another test's leftovers.
 
 ## What's supported
 
@@ -72,6 +75,8 @@ name: tests
 on:
   push:
     branches: [main]                      # your default branch
+  schedule:
+    - cron: "0 3 * * *"                   # nightly: the whole suite, every test's coverage recorded again
   pull_request:
     types: [opened, synchronize, reopened, closed]   # "closed" clears the PR's cache entries
 
@@ -103,11 +108,11 @@ jobs:
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
-          TESTS: ${{ steps.auryn.outputs.tests }}
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}   # one test id per line
           ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all == 'true' }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -n "$TESTS" ]; then pytest $TESTS
+          elif [ -s "$TESTS_FILE" ]; then xargs -r -a "$TESTS_FILE" pytest
           else echo "No tests affected."; fi
 ```
 
@@ -120,9 +125,9 @@ step changes between languages:
 ```yaml
         run: |
           if [ "$ALL" = true ]; then go test ./...
-          elif [ -n "$TESTS" ]; then
-            for pkg in $(tr ' ' '\n' <<<"$TESTS" | sed 's/::.*//' | sort -u); do
-              names=$(tr ' ' '\n' <<<"$TESTS" | grep "^$pkg::" | sed 's/.*:://' | paste -sd'|' -)
+          elif [ -s "$TESTS_FILE" ]; then
+            for pkg in $(sed 's/::.*//' "$TESTS_FILE" | sort -u); do
+              names=$(grep "^$pkg::" "$TESTS_FILE" | sed 's/.*:://' | paste -sd'|' -)
               go test "./$pkg" -run "^($names)\$"
             done
           else echo "No tests affected."; fi
@@ -136,8 +141,8 @@ Install the coverage tools in the setup step: `rustup component add llvm-tools-p
 ```yaml
         run: |
           if [ "$ALL" = true ]; then cargo test --workspace
-          elif [ -n "$TESTS" ]; then
-            cargo test --workspace -- $(tr ' ' '\n' <<<"$TESTS" | sed 's/.*:://' | sort -u)
+          elif [ -s "$TESTS_FILE" ]; then
+            sed 's/.*:://' "$TESTS_FILE" | sort -u | xargs -r cargo test --workspace --
           else echo "No tests affected."; fi
 ```
 cargo matches test names as substrings, so a test elsewhere with the same name also runs.
@@ -145,9 +150,9 @@ cargo matches test names as substrings, so a test elsewhere with the same name a
 
 ### 2. Merge it to the default branch
 
-The first push to the default branch builds the graph and records coverage. To do that it runs
-the whole suite **one test at a time**, so this first run takes longer than your normal suite: about
-5 minutes for networkx's 10,288 tests. Each later push to the default branch updates only what changed.
+The first push to the default branch builds the graph and records every test's coverage. That run
+is several times slower than your normal suite (networkx: about 11 minutes instead of 1–2), and so
+is the nightly one. Each later push updates only what changed and runs only the tests it affects.
 
 Until this has run once, pull requests run the whole suite.
 
@@ -167,7 +172,8 @@ The list itself is folded under **The tests**, with the reason each one was pick
 ## How it works
 
 - **Default branch:** every push updates the graph to the new commit, reading only the files that
-  changed, and records the tests' coverage.
+  changed, and runs again the tests the push affects, to record their coverage. Every other test's
+  coverage still holds: nothing it runs changed. The nightly run records every test again.
 - **Pull requests:** each one starts from the default branch's graph and keeps its own after that,
   moved to the PR's latest commit on every push. GitHub scopes the cache so that a pull request
   sees its own entries and the default branch's, never another pull request's. Tests are selected
@@ -186,13 +192,15 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `falkordb-host` | | [Your own FalkorDB](#using-your-own-falkordb) instead of the cache |
 | `falkordb-port`, `falkordb-username`, `falkordb-password`, `falkordb-ssl` | `6379`, , , `false` | Its connection |
 | `pr-graph-ttl` | `7d` | Own FalkorDB only: delete a PR's graph after this long without a run |
+| `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
 | `runners` | *(detected)* | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `default-branch` | the repository's | |
 | `auryn-version` | latest | Pin an Auryn version |
 
 | Output | |
 |---|---|
-| `tests` | Space-separated test ids to run. Empty when nothing is affected, or when `run-all` is `true` |
+| `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected, or when `run-all` is `true` |
+| `tests` | The same ids, space-separated. Long lists don't fit an environment variable (128 KB); use `tests-file` |
 | `run-all` | `true` when the change needs the whole suite |
 | `graph` | The graph this run used |
 

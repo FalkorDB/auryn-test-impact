@@ -39,13 +39,13 @@ jobs:
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
-          TESTS: ${{ steps.auryn.outputs.tests }}
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
           ALL: ${{ steps.auryn.outputs.run-all }}
         run: |
           set -o pipefail   # the grep below must not hide a failing test run
           # ids are <file>::<test fn>; cargo filters by substring of the test path, so the bare
           # names select a superset (a same-named test elsewhere runs too)
           if [ "$ALL" = true ]; then cargo test --workspace
-          elif [ -n "$TESTS" ]; then
-            cargo test --workspace -- $(tr ' ' '\n' <<<"$TESTS" | sed 's/.*:://' | sort -u) 2>&1 | grep -E '^test |test result'
+          elif [ -s "$TESTS_FILE" ]; then
+            sed 's/.*:://' "$TESTS_FILE" | sort -u | xargs -r cargo test --workspace -- 2>&1 | grep -E '^test |test result'
           else echo "No tests affected."; fi

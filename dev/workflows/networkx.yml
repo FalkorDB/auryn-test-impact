@@ -28,9 +28,9 @@ jobs:
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
-          TESTS: ${{ steps.auryn.outputs.tests }}
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
           ALL: ${{ steps.auryn.outputs.run-all }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -n "$TESTS" ]; then pytest $TESTS
+          elif [ -s "$TESTS_FILE" ]; then xargs -r -a "$TESTS_FILE" pytest
           else echo "No tests affected."; fi

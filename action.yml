@@ -28,6 +28,9 @@ inputs:
   github-token:
     description: "To delete the graph's older cache entries (needs 'actions: write'; without it they expire by themselves) and, when the workflow checks out the PR branch itself with no history, to ask GitHub for the merge base."
     default: ${{ github.token }}
+  run-all-above:
+    description: When a change affects this percentage of the tests or more, run the whole suite instead of listing them (and on the default branch, re-record every test's coverage).
+    default: "90"
   runners:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
     default: ""
@@ -44,6 +47,9 @@ outputs:
   tests:
     description: Space-separated test ids to run (empty when run-all is true).
     value: ${{ steps.run.outputs.tests }}
+  tests-file:
+    description: The same ids, one per line, in a file. For long lists, which would pass the system's limits as an environment variable or on a command line.
+    value: ${{ steps.run.outputs.tests-file }}
   run-all:
     description: "true when the change needs the whole suite."
     value: ${{ steps.run.outputs.run-all }}
@@ -88,6 +94,7 @@ runs:
         GRAPH_DIR: ${{ runner.temp }}/auryn-graph
         TTL: ${{ inputs.pr-graph-ttl }}
         RUNNERS: ${{ inputs.runners }}
+        RUN_ALL_ABOVE: ${{ inputs.run-all-above }}
         DEFAULT_BRANCH: ${{ inputs.default-branch }}
         EVENT: ${{ github.event_name }}
         EVENT_ACTION: ${{ github.event.action }}

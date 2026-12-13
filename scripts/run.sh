@@ -4,7 +4,8 @@
 #     back to it. GitHub scopes the cache, so a pull request sees its own graph or the default
 #     branch's, never another pull request's.
 #   a FalkorDB server (falkordb-host): the default branch's graph, and a copy per pull request.
-# push to the default branch -> move the graph to the pushed commit, record coverage
+# push to the default branch -> move the graph to the pushed commit; re-record the coverage of the
+#                               tests the push changed (all of them on a scheduled/manual run)
 # pull_request opened/synced -> move the graph (its own, else the default branch's) to the PR's
 #                               commit, select tests
 # pull_request closed        -> server: delete the PR's graph (embedded: tidy.sh drops its entries)
@@ -79,16 +80,49 @@ at_head() {  # $1 = graph
     --trigger manual --deep off
 }
 
+list="$RUNNER_TEMP/auryn-tests.txt"   # the selected test ids, one per line
+big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of the known tests or more
+  jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.tests | length) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
+}
+
+# Coverage on the default branch. $1 = the graph, $2 = the commit it was at before this run's sync.
+# Only the tests the push changed run again; every other test's coverage still holds (nothing
+# it ran changed). Everything runs for a new graph, a build-file change, a big selection, and on
+# a scheduled or manual run: the backstop for what coverage can't see.
+record() {
+  local g=$1 prev=$2 why="" sel=""
+  only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+  if [ "$EVENT" != push ]; then why="a $EVENT run records every test"
+  elif [ -z "$prev" ] || ! fetch "$prev"; then why="a new graph"
+  else
+    sel=$(AURYN_GRAPH="$g" auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json)
+    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then why="$(jq -r '.run_all | join(", ")' <<<"$sel") changed"
+    elif jq -e '.known_tests == 0' <<<"$sel" >/dev/null; then why="no coverage recorded yet"
+    elif big "$sel"; then why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests changed"
+    fi
+  fi
+  if [ -n "$why" ]; then
+    echo "Recording every test's coverage: $why."
+    AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"}
+    printf '### Auryn test impact\nRecorded the coverage of every test: %s.\n' "$why" >> "$GITHUB_STEP_SUMMARY"
+  else
+    jq -r '.tests | keys[]' <<<"$sel" > "$list"
+    printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
+      "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
+    AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list"
+  fi
+}
+
 case "$EVENT:$EVENT_ACTION" in
-  push:*)
+  push:*|schedule:*|workflow_dispatch:*)
     if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
       echo "Not the default branch; nothing to do."; exit 0
     fi
     out graph "$main_graph"
-    only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
     if $embedded; then
+      prev=$(synced "$main_graph")
       at_head "$main_graph"
-      AURYN_GRAPH="$main_graph" auryn coverage collect --path . ${only[@]+"${only[@]}"}
+      record "$main_graph" "$prev"
       keep
     else
       # A staging copy renamed over the graph at the end: a PR copying it never catches it half-updated.
@@ -98,8 +132,9 @@ case "$EVENT:$EVENT_ACTION" in
       else
         auryn graph delete "$stage" --missing-ok
       fi
+      prev=$(synced "$stage")
       at_head "$stage"
-      AURYN_GRAPH="$stage" auryn coverage collect --path . ${only[@]+"${only[@]}"}
+      record "$stage" "$prev"
       exists "$main_graph" || auryn graph expire "$stage" 1d
       auryn graph rename "$stage" "$main_graph" --replace
     fi
@@ -111,7 +146,7 @@ case "$EVENT:$EVENT_ACTION" in
     out graph "$pr_graph"
     everything() {  # no coverage to select from: run the whole suite
       echo "::notice::$1"
-      out run-all true; out tests ""
+      out run-all true; out tests ""; : > "$list"; out tests-file "$list"
       printf '### Auryn test impact\nThe whole suite: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
       exit 0
     }
@@ -138,14 +173,23 @@ case "$EVENT:$EVENT_ACTION" in
     sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json)
     echo "$sel"
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
-    all=$(jq -r 'if (.run_all | length) > 0 then "true" else "false" end' <<<"$sel")
-    tests=$(jq -r 'if (.run_all | length) > 0 then "" else (.tests | keys | join(" ")) end' <<<"$sel")
+    all=false; why=""
+    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then
+      all=true; why="$(jq -r '.run_all | join(", ")' <<<"$sel") changed"
+    elif big "$sel"; then  # little left to save: the project's own command is simpler, often faster
+      all=true; why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests are affected"
+    fi
+    if $all; then : > "$list"; else jq -r '.tests | keys[]' <<<"$sel" > "$list"; fi
+    if [ "$(wc -c < "$list")" -gt 900000 ]; then  # a job's outputs hold 1 MB in all
+      all=true; why="the list of tests is too long to pass on"; : > "$list"
+    fi
     out run-all "$all"
-    out tests "$tests"
+    out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
+    out tests-file "$list"
     {
       echo "### Auryn test impact"
-      if [ "$all" = true ]; then
-        echo "The whole suite: $(jq -r '.run_all | join(", ")' <<<"$sel") changed."
+      if $all; then
+        echo "The whole suite: $why."
       else
         # The count and why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
         echo "**$(jq '.tests | length' <<<"$sel") tests selected**"
