@@ -25,6 +25,8 @@ out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 
 # `ingest repo . --ref SHA` builds a graph, or moves an existing one to SHA by delta sync, and
 # records the commit (`ingest dir`/`sync` record a content hash, which git can't compare).
+# It reads the commit's git tree, where a submodule is only a pointer to a commit: dependencies
+# pulled in as submodules never enter the graph (a submodule bump still selects every test).
 at_head() {  # $1 = graph
   AURYN_GRAPH="$1" auryn ingest repo . --ref "$(git rev-parse HEAD)" --project-name "$project" \
     --trigger manual --deep off
