@@ -7,8 +7,6 @@ using [Auryn](https://github.com/FalkorDB/Auryn), with the coverage of every tes
 each pull request it reads the diff, finds the code that changed, and outputs the tests that run
 that code. Your workflow runs those tests and skips the rest.
 
-> **Preview.** This needs an Auryn release that includes test impact, which isn't on PyPI yet.
-
 ## What it saves
 
 These numbers come from real pull requests on open-source projects, run through this action:
