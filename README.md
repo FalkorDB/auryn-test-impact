@@ -182,8 +182,6 @@ many, and why:
 
 The list itself is folded under **The tests**, with the reason each one was picked.
 
-When you're confident in the selection, make this job a required check in your branch protection.
-
 ## How it works
 
 - **Default branch:** every push copies the default branch's graph, updates the copy to the new
