@@ -153,7 +153,8 @@ case "$EVENT:$EVENT_ACTION" in
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
       everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)."
     fi
-    $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL"
+    # Another run of this PR may create it first: auryn refuses to overwrite it then, and that's fine.
+    $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" || exists "$pr_graph"
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one."
     $embedded || auryn graph expire "$pr_graph" "$TTL"
