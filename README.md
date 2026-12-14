@@ -99,7 +99,9 @@ permissions:
 
 concurrency:                              # one run per PR at a time
   group: tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # a new push replaces a PR's run; on the default branch runs queue, so a push never cancels
+  # the update that saves the graph
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

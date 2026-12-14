@@ -61,7 +61,7 @@ runs:
   steps:
     - name: Install uv
       if: "!(inputs.falkordb-host == '' && github.event.action == 'closed')"   # closing needs only the cache API
-      uses: astral-sh/setup-uv@v10.4.2   # an exact version: setup-uv publishes no moving major tag
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       with:
         enable-cache: false   # restoring a cache costs more than uv's ~3 s install
     - name: Install Auryn
@@ -78,7 +78,7 @@ runs:
     - name: Restore the graph
       id: restore
       if: inputs.falkordb-host == '' && github.event.action != 'closed'
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ runner.temp }}/auryn-graph
         key: auryn-graph-1-${{ inputs.graph }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -107,7 +107,7 @@ runs:
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
     - name: Save the graph
       if: steps.run.outputs.save == 'true'
-      uses: actions/cache/save@v4
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ runner.temp }}/auryn-graph
         key: auryn-graph-1-${{ inputs.graph }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
