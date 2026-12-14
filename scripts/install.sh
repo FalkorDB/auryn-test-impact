@@ -11,7 +11,8 @@ if [ -n "$WHEELS" ]; then
   VIRTUAL_ENV="$venv" uv pip install --quiet "$WHEELS"/*.whl ${extra[@]+"${extra[@]}"}
 else
   pkg="falkordb-auryn"; [ "$EMBEDDED" = true ] && pkg="falkordb-auryn[embedded]"
-  VIRTUAL_ENV="$venv" uv pip install --quiet "$pkg${VERSION:+==$VERSION}"
+  spec=">=1.1.0"; [ -n "$VERSION" ] && spec="==$VERSION"   # 1.1.0 is the first with test-impact
+  VIRTUAL_ENV="$venv" uv pip install --quiet "$pkg$spec"
 fi
 # Only the auryn command goes on PATH: the venv's python must not shadow the project's,
 # whose pytest `auryn coverage collect` runs.

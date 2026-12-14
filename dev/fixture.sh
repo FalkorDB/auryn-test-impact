@@ -12,7 +12,7 @@ project="${1:-sample}"
 repo="$here/work/$project"
 rm -rf "$repo"
 if [ "$project" != sample ]; then
-  src="${SOURCES:-$HOME/Dev/temp/tia-pilot}/$project"
+  src="${SOURCES:-$PWD/../tia-sources}/$project"
   back="${BACK:-2}"
   git clone -q "$src" "$repo"
   cd "$repo"

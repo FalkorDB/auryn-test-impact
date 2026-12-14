@@ -2,7 +2,7 @@
 
 `action.yml` (one folder up) is a composite action: it installs Auryn into its own virtualenv, then
 `scripts/run.sh` keeps a graph per branch in FalkorDB and selects the tests a pull request needs.
-`run.sh` is a draft of the agreed flow; its header lists what is not built yet.
+`scripts/run.sh` holds the flow; its header describes it per event.
 
 ## Running it locally
 
@@ -10,7 +10,7 @@ GitHub has no local runner, so development uses [act](https://github.com/nektos/
 a workflow's jobs in Docker containers. Needs Docker, `act` and `uv`.
 
 ```sh
-dev/build-wheels.sh        # Auryn wheels from a local checkout (AURYN_SRC, default ~/Dev/temp/wt-tia)
+dev/build-wheels.sh        # Auryn wheels from a local checkout (AURYN_SRC, default ../Auryn)
 dev/fixture.sh [project]   # the repo to run on, under dev/work/<project>
 dev/act.sh push [project]      # push to main: update main's graph and its coverage
 dev/act.sh pr-open [project]   # PR #1 opened: copy main's graph, move it to the PR, select tests
@@ -22,7 +22,7 @@ dev/down.sh                # remove the dev FalkorDB
 Projects, each with its workflow in `dev/workflows/<project>.yml`:
 - `sample` (default): a few lines of Python; main moves on after the branch, to exercise the merge base.
 - `zap` (Go), `networkx` (Python), `falkordb` (Rust): cloned from the pilot checkouts (`SOURCES`,
-  default `~/Dev/temp/tia-pilot`). main is the upstream tip minus `BACK` commits (default 2); the
+  default `../tia-sources`). main is the upstream tip minus `BACK` commits (default 2); the
   PR is the next real upstream commit, and each `pr-sync` pushes the one after it.
 
 - `dev/up.sh` (run by `act.sh`) starts FalkorDB in Docker as the stand-in for the cloud instance:
