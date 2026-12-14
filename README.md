@@ -9,23 +9,29 @@ skips the rest. The graph lives in your repository's Actions cache: there is no 
 
 ## What it saves
 
-We replayed 79 real commits from three open-source projects. Each commit ran its full test suite,
+We replayed 47 real code commits from three open-source projects. Each commit ran its full test suite,
 then only the tests Auryn selected. These are the averages per commit:
 
 | Project | Suite | Full run | Auryn's step | Selected tests | Time saved |
 |---|---|---|---|---|---|
-| [networkx](https://github.com/networkx/networkx) (Python) | 4,995 tests | 5 min | 1 s | 23 s | **92%** |
-| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 3,017 tests | 26 min | 9 s | 10 min | **59%** |
-| [Prometheus](https://github.com/prometheus/prometheus) (Go) | 2,236 tests | 29 min | 4 s | 8 min | **73%** |
+| [networkx](https://github.com/networkx/networkx) (Python) | 5,045 tests | 5 min | 1.5 s | 1.4 min | **71%** |
+| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 2,815 tests | 25 min | 9 s | 19 min | **27%** |
+| [Prometheus](https://github.com/prometheus/prometheus) (Go) | 2,236 tests | 29 min | 6 s | 8 min | **73%** |
 
 - **Auryn's step** updates the graph and picks the tests, measured with the current version.
   Installing Auryn adds a few seconds (with uv; 5–7 s measured here).
 - **0 tests missed:** every test that needed to run was selected.
-- **On a single commit the gap can be much larger.** On FalkorDB #4163, 7 of its 3,005 tests ran in
-  3.5 s, instead of the 24 min full run. On a Prometheus text-parser fix, 15 of 2,242 tests ran in
-  under a second.
+- **On a single commit the gap can be much larger.** On 3 of FalkorDB's 12 commits, 7 to 17 tests
+  ran (about 2.5 min) instead of the 24 min full run. On a Prometheus text-parser fix, 15 of 2,242
+  tests ran in under a second.
+- **The averages are conservative.** FalkorDB's includes 7–8 tests that always fail on our machine;
+  a failed test re-runs on every change (see [Safety](#safety)), about 1.5 min each time. Without
+  them it saves 31%. networkx's was scored against coverage recorded before the action learned
+  which code runs at import, so 283 functions count as code every test depends on, and a change to
+  any of them runs the whole suite. We haven't yet re-measured it on coverage the action records.
 - **A commit that changes a dependency file runs everything,** as described under [Safety](#safety).
-  Prometheus's 3 dependency bumps did; its row leaves them out.
+  Prometheus's 3 dependency bumps and networkx's 3 `pyproject.toml` changes did; their rows leave
+  them out, as they leave out commits that changed only docs or CI.
 
 ## Safety
 
