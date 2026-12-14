@@ -14,18 +14,21 @@ set -euo pipefail
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
+# Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
+# an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
+agents=(); case "$(auryn install --help 2>/dev/null || true)" in *--no-agents*) agents=(--no-agents) ;; esac
 if $embedded; then
   [ "$EVENT_ACTION" = closed ] && exit 0
   mkdir -p "$AURYN_HOME"
   # The cached graph becomes the embedded FalkorDB's database before it starts.
   [ -f "$GRAPH_DIR/store.db" ] && cp "$GRAPH_DIR/store.db" "$AURYN_HOME/store.db"
-  auryn install -y --backend local --trigger manual >/dev/null
+  auryn install -y ${agents[@]+"${agents[@]}"} --backend local --trigger manual >/dev/null
 else
   conn=(--host "$FDB_HOST" --port "$FDB_PORT")
   [ -n "$FDB_USER" ] && conn+=(--username "$FDB_USER")
   [ -n "$FDB_PASS" ] && conn+=(--password "$FDB_PASS")
   [ "$FDB_SSL" = true ] && conn+=(--ssl)
-  auryn install -y --backend remote "${conn[@]}" --trigger manual >/dev/null
+  auryn install -y ${agents[@]+"${agents[@]}"} --backend remote "${conn[@]}" --trigger manual >/dev/null
 fi
 
 # Flush the embedded graph to disk and hand it to the save step.

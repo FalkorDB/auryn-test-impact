@@ -106,6 +106,7 @@ concurrency:                              # one run per PR at a time
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 60   # a bound for the first full coverage run; set it from your suite's time
     steps:
       - uses: actions/checkout@v4
 
