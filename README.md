@@ -116,7 +116,9 @@ jobs:
 
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
-        continue-on-error: true           # if Auryn fails, the next step runs everything
+        # On a pull request a failure falls back to the whole suite (next step); on the default
+        # branch it fails the job, so a graph that stopped updating doesn't go unnoticed.
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
 
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
@@ -125,7 +127,7 @@ jobs:
           ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all == 'true' }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -s "$TESTS_FILE" ]; then xargs -r -a "$TESTS_FILE" pytest
+          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" pytest   # one id per line: ids can hold spaces
           else echo "No tests affected."; fi
 ```
 
@@ -262,8 +264,8 @@ runner in `.auryn/tests.toml`:
 kind = "pytest"
 ```
 
-When no runner is found, the push to the default branch fails the action's step (the job goes on)
-and builds no graph, so pull requests keep running the whole suite.
+When no runner is found, the push to the default branch fails the job and builds no graph, so pull
+requests keep running the whole suite.
 
 To pick runners yourself, or to add one the action doesn't know, list them in `.auryn/tests.toml`:
 
@@ -275,6 +277,13 @@ root = "tests/integration"
 list = "./list_tests.sh"                  # prints one test id per line
 run  = "./run_one.sh {id} {coverage_out}" # runs one test, writes its coverage
 format = "lcov"                           # lcov | cobertura | go
+```
+
+If your `.gitignore` ignores `.auryn/`, let this one file through:
+
+```gitignore
+**/.auryn/*
+!/.auryn/tests.toml
 ```
 
 ## Limits
