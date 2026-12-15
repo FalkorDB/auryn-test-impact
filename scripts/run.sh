@@ -58,7 +58,10 @@ out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 # pulled in as submodules never enter the graph (a submodule bump still selects every test).
 # The checkout may be shallow (fetch-depth 1): the commits the action diffs against are fetched by
 # id, one commit each, without file contents (a diff reads the few files it needs).
-have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+# Whether this clone has commit $1. Never ask git to fetch it: once a --filter fetch made the
+# clone partial, git fetches a missing object on the spot, with no --depth -- the commit's whole
+# history (12 s on Backstage) -- where fetch() below takes only it (~2 s).
+have() { GIT_NO_LAZY_FETCH=1 git cat-file -e "$1^{commit}" 2>/dev/null; }
 fetch() { have "$1" || git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/dev/null || have "$1"; }
 synced() {  # the commit graph $1 was last updated to (empty if none)
   auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .commit // empty' | head -1 || true
