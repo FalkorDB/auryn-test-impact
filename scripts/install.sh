@@ -11,7 +11,7 @@ if [ -n "$WHEELS" ]; then
   VIRTUAL_ENV="$venv" uv pip install --quiet "$WHEELS"/*.whl ${extra[@]+"${extra[@]}"}
 else
   pkg="falkordb-auryn"; [ "$EMBEDDED" = true ] && pkg="falkordb-auryn[embedded]"
-  spec=">=1.2.1"; [ -n "$VERSION" ] && spec="==$VERSION"   # 1.2.1: coverage collection no longer hangs in CI
+  spec=">=1.3.0"; [ -n "$VERSION" ] && spec="==$VERSION"   # 1.3.0: a multi-line Python signature no longer runs every test
   VIRTUAL_ENV="$venv" uv pip install --quiet "$pkg$spec"
 fi
 # Only the auryn command goes on PATH: the venv's python must not shadow the project's,
