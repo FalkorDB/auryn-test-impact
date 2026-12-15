@@ -23,16 +23,24 @@ else
     plugins=$(git ls-files -z 2>/dev/null | "$venv/bin/python" -I -c '
 import os, sys
 from auryn.core.plugins import PLUGIN_PACKAGES
+# Suffixes the plugins read that the catalog of Auryn <= 1.5.0 leaves out.
+catalog = {".mts": "auryn-typescript", ".cts": "auryn-typescript", ".ipp": "auryn-cpp",
+           ".tpp": "auryn-cpp", ".inl": "auryn-cpp", ".cshtml": "auryn-csharp", **PLUGIN_PACKAGES}
 suffixes = {os.path.splitext(p)[1].lower() for p in sys.stdin.read().split("\0") if p}
-print("\n".join(sorted({PLUGIN_PACKAGES[s] for s in suffixes if s in PLUGIN_PACKAGES})))')
+print("\n".join(sorted({catalog[s] for s in suffixes if s in catalog})))')
   fi
   core=$("$venv/bin/python" -I -c 'import importlib.metadata as m; print(m.version("auryn-core"))')
   if [ -n "$plugins" ]; then
     # at the core's version: a release publishes every plugin at it
     VIRTUAL_ENV="$venv" uv pip install --quiet $(for p in $plugins; do echo "$p==$core"; done)
   fi
-  echo "Auryn $core with: $(echo $plugins | sed 's/auryn-//g')"
+  langs=$(echo $plugins | sed 's/auryn-//g')
+  echo "Auryn $core with: $langs"
+  # The graph cache is keyed on the plugin set: a graph built with another set would keep the nodes
+  # of a language no plugin now cleans up.
+  echo "plugins=$(echo "${langs:-none}" | tr ' ' '.')" >> "$GITHUB_OUTPUT"
 fi
+[ -n "$WHEELS" ] && echo "plugins=dev" >> "$GITHUB_OUTPUT"
 # Only the auryn command goes on PATH: the venv's python must not shadow the project's,
 # whose pytest `auryn coverage collect` runs.
 mkdir -p "$RUNNER_TEMP/auryn-bin"

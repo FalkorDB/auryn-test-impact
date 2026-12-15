@@ -70,6 +70,7 @@ runs:
       with:
         enable-cache: false   # restoring a cache costs more than uv's ~3 s install
     - name: Install Auryn
+      id: install
       if: "!(inputs.falkordb-host == '' && github.event.action == 'closed')"
       shell: bash
       env:
@@ -84,15 +85,16 @@ runs:
     # auryn-graph- goes up when an older Auryn's graphs must not be reused (2: graphs recorded by
     # Auryn 1.2.1 or earlier flag every function with a multi-line Python signature as code every
     # test depends on, and keep those flags; 3: graphs from the full install keep the nodes of plugins
-    # the lean install leaves out).
+    # the lean install leaves out). The plugin set follows (bash.typescript): a graph built with
+    # another set keeps the nodes of a language no plugin now cleans up, so it is not reused.
     - name: Restore the graph
       id: restore
       if: inputs.falkordb-host == '' && github.event.action != 'closed'
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ runner.temp }}/auryn-graph
-        key: auryn-graph-3-${{ inputs.graph }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: auryn-graph-3-${{ inputs.graph }}-
+        key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-
     - name: Select tests
       id: run
       shell: bash
@@ -120,9 +122,10 @@ runs:
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ runner.temp }}/auryn-graph
-        key: auryn-graph-3-${{ inputs.graph }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     # Keep one entry per branch or pull request: the cache is the repository's, shared with its
-    # other caches, and GitHub evicts the oldest first when it fills.
+    # other caches, and GitHub evicts the oldest first when it fills. PREFIX leaves out the plugin
+    # set, so entries built with an earlier set go too.
     - name: Delete older graph entries
       if: inputs.falkordb-host == '' && (steps.run.outputs.save == 'true' || github.event.action == 'closed')
       continue-on-error: true
@@ -130,6 +133,6 @@ runs:
       env:
         TOKEN: ${{ inputs.github-token }}
         PREFIX: auryn-graph-3-${{ inputs.graph }}-
-        KEEP: ${{ steps.run.outputs.save == 'true' && format('auryn-graph-3-{0}-{1}-{2}-{3}', inputs.graph, github.sha, github.run_id, github.run_attempt) || '' }}
+        KEEP: ${{ steps.run.outputs.save == 'true' && format('auryn-graph-3-{0}-{1}-{2}-{3}-{4}', inputs.graph, steps.install.outputs.plugins, github.sha, github.run_id, github.run_attempt) || '' }}
         REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.ref }}
       run: '"$GITHUB_ACTION_PATH/scripts/tidy.sh"'
