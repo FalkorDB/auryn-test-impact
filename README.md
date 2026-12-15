@@ -252,10 +252,11 @@ your runners. Add the host as a repository variable and the password as a secret
 ```
 
 The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
-deleted when it closes. When the installed plugin set changes (a language added or dropped, a
-`languages:` change, or the upgrade from v1.1, which installed every plugin), the graph keeps the
-nodes of the languages no longer installed. They can only add tests, never drop one; to clear
-them, delete the graph and let the next push rebuild it. Pull requests from forks get no secrets, so they can't reach a
+deleted when it closes. When a language's plugin is no longer installed, the graph keeps that language's nodes. If its
+files are gone too, or after the upgrade from v1.1 (which installed every plugin, infrastructure
+ones included), those nodes can only add tests. If you leave out with `languages:` a language
+whose files are still there, delete the graph so the next push rebuilds it: its nodes would
+stop following edits to those files. Pull requests from forks get no secrets, so they can't reach a
 password-protected instance.
 
 ## Custom runners
