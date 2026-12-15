@@ -63,6 +63,15 @@ fetch() { have "$1" || git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/
 synced() {  # the commit graph $1 was last updated to (empty if none)
   auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .commit // empty' | head -1 || true
 }
+# Auryn 1.4.0+ remembers the commit graph $1's coverage is of, and selects by the changes since
+# then: fetch it (a shallow checkout lacks it). Not found, it runs every test rather than guess.
+fetch_covered() {
+  local c; c=$(auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .coverage_commit // empty' | head -1 || true)
+  [ -z "$c" ] || fetch "$c" || true
+}
+why_all() {  # $1 = tests-for JSON with a non-empty run_all
+  jq -r '.run_all_reason // ((.run_all | join(", ")) + " changed")' <<<"$1"
+}
 
 at_head() {  # $1 = graph
   local at; at=$(synced "$1")
@@ -98,8 +107,9 @@ record() {
   if [ "$EVENT" != push ]; then why="a $EVENT run records every test"
   elif [ -z "$prev" ] || ! fetch "$prev"; then why="a new graph"
   else
+    fetch_covered "$g"
     sel=$(AURYN_GRAPH="$g" auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json)
-    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then why="$(jq -r '.run_all | join(", ")' <<<"$sel") changed"
+    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then why="$(why_all "$sel")"
     elif jq -e '.known_tests == 0' <<<"$sel" >/dev/null; then why="no coverage recorded yet"
     elif big "$sel"; then why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests changed"
     fi
@@ -112,7 +122,10 @@ record() {
     jq -r '.tests | keys[]' <<<"$sel" > "$list"
     printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
       "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
-    AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list"
+    # --since: these are the tests the changes since that commit need, so the coverage is now of
+    # HEAD (1.4.0+, which reports diffed_from)
+    since=(); from=$(jq -r '.diffed_from // empty' <<<"$sel"); [ -z "$from" ] || since=(--since "$from")
+    AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
   fi
 }
 
@@ -174,12 +187,13 @@ case "$EVENT:$EVENT_ACTION" in
     fi
     fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule
+    fetch_covered "$pr_graph"
     sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json)
     echo "$sel"
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
     all=false; why=""
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then
-      all=true; why="$(jq -r '.run_all | join(", ")' <<<"$sel") changed"
+      all=true; why="$(why_all "$sel")"
     elif big "$sel"; then  # little left to save: the project's own command is simpler, often faster
       all=true; why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests are affected"
     fi

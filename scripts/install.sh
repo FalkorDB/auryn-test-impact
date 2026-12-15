@@ -11,7 +11,7 @@ if [ -n "$WHEELS" ]; then
   VIRTUAL_ENV="$venv" uv pip install --quiet "$WHEELS"/*.whl ${extra[@]+"${extra[@]}"}
 else
   pkg="falkordb-auryn"; [ "$EMBEDDED" = true ] && pkg="falkordb-auryn[embedded]"
-  spec=">=1.3.0"; [ -n "$VERSION" ] && spec="==$VERSION"   # 1.3.0: a multi-line Python signature no longer runs every test
+  spec=">=1.4.0"; [ -n "$VERSION" ] && spec="==$VERSION"   # 1.4.0: selects from the commit its coverage is of; Jest and Vitest
   VIRTUAL_ENV="$venv" uv pip install --quiet "$pkg$spec"
 fi
 # Only the auryn command goes on PATH: the venv's python must not shadow the project's,

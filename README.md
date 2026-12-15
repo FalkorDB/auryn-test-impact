@@ -69,7 +69,7 @@ coverage can't see, such as a test that depends on timing or on another test's l
 
 | | |
 |---|---|
-| Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), plus any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
+| Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), **Jest** and **Vitest** (a test is a test file; Vitest needs a coverage provider such as `@vitest/coverage-v8`), plus any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
 | Events | `push` to the default branch; `pull_request` when opened, synchronized, reopened or closed |
 | Runners | Linux runners, GitHub-hosted or self-hosted (x86_64 or arm64, glibc 2.34+: Ubuntu 22.04 and later) |
 | Graph storage | The repository's Actions cache, or [your own FalkorDB](#using-your-own-falkordb) |
