@@ -46,6 +46,9 @@ PY
 }
 
 main_graph="${GRAPH//\//__}"
+# A server's graphs carry the plugin set in their name, as the cache's keys do (action.yml): a graph
+# built with another set keeps the nodes of a language no plugin now cleans up.
+$embedded || main_graph="${main_graph}__${PLUGINS:?}"
 pr_graph="${main_graph}__pr-${PR}"
 $embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"

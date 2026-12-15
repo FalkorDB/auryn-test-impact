@@ -251,8 +251,9 @@ your runners. Add the host as a repository variable and the password as a secret
           falkordb-password: ${{ secrets.FALKORDB_PASSWORD }}
 ```
 
-The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
-deleted when it closes. Pull requests from forks get no secrets, so they can't reach a
+The default branch's graph is then `<graph>__<plugins>` (for example `owner__repo__bash.typescript`;
+a change to the installed plugin set starts a fresh graph), and each pull request gets a copy,
+`<graph>__<plugins>__pr-<n>`, deleted when it closes. Pull requests from forks get no secrets, so they can't reach a
 password-protected instance.
 
 ## Custom runners
