@@ -38,7 +38,7 @@ inputs:
     description: Python 3.12+ for Auryn's own virtualenv. uv downloads one if this isn't 3.12+.
     default: python3
   auryn-version:
-    description: falkordb-auryn version from PyPI (empty = the latest, at least 1.3.0).
+    description: falkordb-auryn version from PyPI (empty = the latest, at least 1.4.0).
     default: ""
   auryn-wheels:
     description: Development only. A folder of Auryn wheels to install instead of PyPI.
