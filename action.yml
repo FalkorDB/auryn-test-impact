@@ -17,7 +17,7 @@ inputs:
     description: Connect over TLS.
     default: "false"
   graph:
-    description: The graph's name (and its cache key's). With a FalkorDB server, the graph is <graph>__<plugins> (for example owner__repo__bash.typescript), and a pull request's is that plus __pr-<number>.
+    description: The graph's name (and its cache key's). With a FalkorDB server, pull requests get <graph>__pr-<number>.
     default: ${{ github.repository }}
   pr-graph-ttl:
     description: With a FalkorDB server, delete a pull request's graph this long after its last run (7d, 12h, seconds). The cache expires entries by itself.
@@ -105,7 +105,6 @@ runs:
         FDB_PASS: ${{ inputs.falkordb-password }}
         FDB_SSL: ${{ inputs.falkordb-ssl }}
         GRAPH: ${{ inputs.graph }}
-        PLUGINS: ${{ steps.install.outputs.plugins }}
         GRAPH_DIR: ${{ runner.temp }}/auryn-graph
         TTL: ${{ inputs.pr-graph-ttl }}
         RUNNERS: ${{ inputs.runners }}
