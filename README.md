@@ -228,6 +228,7 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `runners` | *(detected)* | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `default-branch` | the repository's | |
 | `auryn-version` | latest | Pin an Auryn version |
+| `languages` | detected | Auryn language plugins to install, space-separated (`typescript`, `python rust`). By default, the ones for the file types in the repository |
 
 | Output | |
 |---|---|
