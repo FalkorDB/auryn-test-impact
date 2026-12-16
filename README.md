@@ -209,13 +209,16 @@ The package comes from each test file's `package` line:
               if (!(k in m)) o[++n] = k; m[k] = (k in m) ? m[k] "+" $NF : $NF }
               END { if (fmt != "gradle") { for (i = 1; i <= n; i++) printf "%s%s#%s", (i > 1 ? "," : ""), o[i], m[o[i]]; print "" } }' "$TESTS_FILE"
           }
-          if [ -f gradlew ]; then   # Gradle
-            if [ "$ALL" = true ]; then ./gradlew test
-            elif [ -s "$TESTS_FILE" ]; then ids gradle | tr '\n' '\0' | xargs -0 ./gradlew test
+          # the build the repository has, through its wrapper when it has one
+          if [ -f gradlew ] || ls settings.gradle* build.gradle* >/dev/null 2>&1; then
+            GRADLE=gradle; [ -f gradlew ] && GRADLE=./gradlew
+            if [ "$ALL" = true ]; then $GRADLE test
+            elif [ -s "$TESTS_FILE" ]; then ids gradle | tr '\n' '\0' | xargs -0 $GRADLE test
             else echo "No tests affected."; fi
-          else                      # Maven
-            if [ "$ALL" = true ]; then mvn -B test
-            elif [ -s "$TESTS_FILE" ]; then mvn -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
+          else
+            MVN=mvn; [ -f mvnw ] && MVN=./mvnw
+            if [ "$ALL" = true ]; then $MVN -B test
+            elif [ -s "$TESTS_FILE" ]; then $MVN -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
             else echo "No tests affected."; fi
           fi
 ```
