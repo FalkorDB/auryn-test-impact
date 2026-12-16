@@ -228,6 +228,7 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `runners` | *(detected)* | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `default-branch` | the repository's | |
 | `auryn-version` | latest | Pin an Auryn version |
+| `languages` | detected | Auryn language plugins to install, space-separated (`typescript`, `python rust`). By default, the ones for the file types in the repository |
 
 | Output | |
 |---|---|
@@ -251,7 +252,11 @@ your runners. Add the host as a repository variable and the password as a secret
 ```
 
 The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
-deleted when it closes. Pull requests from forks get no secrets, so they can't reach a
+deleted when it closes. When a language's plugin is no longer installed, the graph keeps that language's nodes. If its
+files are gone too, or after the upgrade from v1.1 (which installed every plugin, infrastructure
+ones included), those nodes can only add tests. If you leave out with `languages:` a language
+whose files are still there, delete the graph so the next push rebuilds it: its nodes would
+stop following edits to those files. Pull requests from forks get no secrets, so they can't reach a
 password-protected instance.
 
 ## Custom runners
