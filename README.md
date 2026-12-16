@@ -189,26 +189,35 @@ JaCoCo's agent and its own to the test JVMs while it records; your build needs n
         if: github.event.action != 'closed'
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 21        # the JDK your build already uses
           cache: maven            # or gradle
 ```
 
-The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--tests` filters (Gradle):
+The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--tests` filters (Gradle).
+The package comes from each test file's `package` line:
 
 ```yaml
         run: |
           ids() {  # path::Outer::Inner::method -> org.ex.Outer$Inner and method
             awk -F'::' -v fmt="$1" 'NF >= 3 {
-              p = $1; sub(/^.*\/(java|kotlin|groovy|scala)\//, "", p); sub(/[^\/]*$/, "", p); gsub(/\//, ".", p)
-              c = $2; for (i = 3; i < NF; i++) c = c "$" $i; k = p c
+              if (!($1 in pkg)) { pkg[$1] = ""
+                while ((getline l < $1) > 0) if (l ~ /^[ \t]*package[ \t]/) {
+                  sub(/^[ \t]*package[ \t]+/, "", l); sub(/[ \t;].*$/, "", l); pkg[$1] = l "."; break }
+                close($1) }
+              c = $2; for (i = 3; i < NF; i++) c = c "$" $i; k = pkg[$1] c
               if (fmt == "gradle") { printf "--tests\n%s.%s\n", k, $NF; next }
               if (!(k in m)) o[++n] = k; m[k] = (k in m) ? m[k] "+" $NF : $NF }
               END { if (fmt != "gradle") { for (i = 1; i <= n; i++) printf "%s%s#%s", (i > 1 ? "," : ""), o[i], m[o[i]]; print "" } }' "$TESTS_FILE"
           }
-          if [ "$ALL" = true ]; then mvn -B test
-          elif [ -s "$TESTS_FILE" ]; then mvn -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
-          else echo "No tests affected."; fi
-          # Gradle: ids gradle | tr '\n' '\0' | xargs -0 ./gradlew test
+          if [ -f gradlew ]; then   # Gradle
+            if [ "$ALL" = true ]; then ./gradlew test
+            elif [ -s "$TESTS_FILE" ]; then ids gradle | tr '\n' '\0' | xargs -0 ./gradlew test
+            else echo "No tests affected."; fi
+          else                      # Maven
+            if [ "$ALL" = true ]; then mvn -B test
+            elif [ -s "$TESTS_FILE" ]; then mvn -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
+            else echo "No tests affected."; fi
+          fi
 ```
 </details>
 
