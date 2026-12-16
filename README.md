@@ -210,7 +210,7 @@ The package comes from each test file's `package` line:
               END { if (fmt != "gradle") { for (i = 1; i <= n; i++) printf "%s%s#%s", (i > 1 ? "," : ""), o[i], m[o[i]]; print "" } }' "$TESTS_FILE"
           }
           # the build the repository has, through its wrapper when it has one
-          if [ -f gradlew ] || ls settings.gradle* build.gradle* >/dev/null 2>&1; then
+          if [ -f gradlew ] || [ -n "$(ls settings.gradle* build.gradle* 2>/dev/null)" ]; then
             GRADLE=gradle; [ -f gradlew ] && GRADLE=./gradlew
             if [ "$ALL" = true ]; then $GRADLE test
             elif [ -s "$TESTS_FILE" ]; then ids gradle | tr '\n' '\0' | xargs -0 $GRADLE test
