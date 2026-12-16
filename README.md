@@ -69,7 +69,7 @@ coverage can't see, such as a test that depends on timing or on another test's l
 
 | | |
 |---|---|
-| Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), **Jest** and **Vitest** (a test is a test file; Vitest needs a coverage provider such as `@vitest/coverage-v8`), plus any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
+| Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), **JUnit** on **Maven** or **Gradle** (needs a JDK), **Jest** and **Vitest** (a test is a test file; Vitest needs a coverage provider such as `@vitest/coverage-v8`), plus any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
 | Events | `push` to the default branch; `pull_request` when opened, synchronized, reopened or closed |
 | Runners | Linux runners, GitHub-hosted or self-hosted (x86_64 or arm64, glibc 2.34+: Ubuntu 22.04 and later) |
 | Graph storage | The repository's Actions cache, or [your own FalkorDB](#using-your-own-falkordb) |
@@ -136,7 +136,7 @@ jobs:
 
 The plain checkout is enough: Auryn reads it in place, and fetches the commits it compares against
 (the graph's last commit and, on a pull request, its base) without their history. The setup steps
-install what your tests need, as your current workflow already does. For Go and Rust, the setup
+install what your tests need, as your current workflow already does. For Go, Rust and Java, the setup
 and the last step change:
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
@@ -177,6 +177,39 @@ and the last step change:
           else echo "No tests affected."; fi
 ```
 cargo matches test names as substrings, so a test elsewhere with the same name also runs.
+</details>
+
+<details><summary><b>Java (Maven or Gradle)</b>: test ids are <code>path/FooTest.java::FooTest::method</code></summary>
+
+JUnit 5 tests (any JUnit Platform engine; JUnit 4 through `junit-vintage-engine`). Auryn adds
+JaCoCo's agent and its own to the test JVMs while it records; your build needs no change.
+
+```yaml
+      - uses: actions/setup-java@v4
+        if: github.event.action != 'closed'
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven            # or gradle
+```
+
+The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--tests` filters (Gradle):
+
+```yaml
+        run: |
+          ids() {  # path::Outer::Inner::method -> org.ex.Outer$Inner and method
+            awk -F'::' -v fmt="$1" 'NF >= 3 {
+              p = $1; sub(/^.*\/(java|kotlin|groovy|scala)\//, "", p); sub(/[^\/]*$/, "", p); gsub(/\//, ".", p)
+              c = $2; for (i = 3; i < NF; i++) c = c "$" $i; k = p c
+              if (fmt == "gradle") { printf "--tests\n%s.%s\n", k, $NF; next }
+              if (!(k in m)) o[++n] = k; m[k] = (k in m) ? m[k] "+" $NF : $NF }
+              END { if (fmt != "gradle") { for (i = 1; i <= n; i++) printf "%s%s#%s", (i > 1 ? "," : ""), o[i], m[o[i]]; print "" } }' "$TESTS_FILE"
+          }
+          if [ "$ALL" = true ]; then mvn -B test
+          elif [ -s "$TESTS_FILE" ]; then mvn -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
+          else echo "No tests affected."; fi
+          # Gradle: ids gradle | tr '\n' '\0' | xargs -0 ./gradlew test
+```
 </details>
 
 ### 2. Merge it to the default branch
