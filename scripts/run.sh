@@ -13,6 +13,8 @@ set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+# One line: no newline may start another output in $GITHUB_OUTPUT, or another ::command::.
+oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
 # an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
@@ -50,7 +52,6 @@ pr_graph="${main_graph}__pr-${PR}"
 $embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"
 exists() { auryn graph info "$1" >/dev/null 2>&1; }
-out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 
 # `ingest repo . --ref SHA` builds a graph, or moves an existing one to SHA by delta sync, and
 # records the commit (`ingest dir`/`sync` record a content hash, which git can't compare).
@@ -164,8 +165,8 @@ case "$EVENT:$EVENT_ACTION" in
   pull_request:*)
     out graph "$pr_graph"
     everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
-      local line="all tests selected (whole suite: $2)"   # no coverage: no count of the tests either
-      echo "::notice title=Auryn test impact::$line"
+      local line; line=$(oneline "all tests selected (whole suite: $2)")   # no coverage: no count of the tests either
+      echo "::notice title=Auryn test impact::${line//%/%25}"
       echo "::notice::$1"
       out run-all true; out tests ""; : > "$list"; out tests-file "$list"
       out selected ""; out total ""; out summary "$line"
@@ -218,10 +219,11 @@ case "$EVENT:$EVENT_ACTION" in
     line="$selected/$total tests selected"
     if $all; then line="$line (whole suite: $why)"
     elif [ "$total" -gt 0 ]; then line="$line ($(( (total - selected) * 100 / total ))% not run)"; fi
+    line=$(oneline "$line")   # $why holds the PR's file names: no newline may reach $GITHUB_OUTPUT
     out selected "$selected"
     out total "$total"
     out summary "$line"
-    echo "::notice title=Auryn test impact::$line"
+    echo "::notice title=Auryn test impact::${line//%/%25}"
     {
       echo "### Auryn test impact"
       echo
