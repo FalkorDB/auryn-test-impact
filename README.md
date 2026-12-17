@@ -235,11 +235,11 @@ Until this has run once, pull requests run the whole suite.
 
 ### 3. Open a pull request
 
-The **Run the selected tests** step runs only the affected tests. The job's summary page says how
-many, and why:
+The **Run the selected tests** step runs only the affected tests. The job's summary page, and a
+notice on the pull request's checks, say how many out of all of them, and why:
 
 ```
-14 tests selected
+14/312 tests selected (95% not run)
 - 14: run the changed code
 ▸ The tests
 ```
@@ -282,7 +282,7 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `run-all` | `true` when the change needs the whole suite |
 | `graph` | The graph this run used |
 | `summary` | One line for a pull request: `100/300 tests selected (66% not run)`, or `300/300 tests selected (whole suite: pom.xml changed)`. It's also the run's notice and the step summary's headline |
-| `selected`, `total` | The two numbers: tests to run (all of them when `run-all` is `true`) and tests the recorded coverage knows |
+| `selected`, `total` | The two numbers: tests to run (all of them when `run-all` is `true`) and tests the recorded coverage knows. Empty when there's no coverage to count from yet (`summary` then says `all tests selected (whole suite: …)`) |
 
 ## Using your own FalkorDB
 

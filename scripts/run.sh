@@ -163,19 +163,24 @@ case "$EVENT:$EVENT_ACTION" in
     ;;
   pull_request:*)
     out graph "$pr_graph"
-    everything() {  # no coverage to select from: run the whole suite
+    everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
+      local line="all tests selected (whole suite: $2)"   # no coverage: no count of the tests either
+      echo "::notice title=Auryn test impact::$line"
       echo "::notice::$1"
       out run-all true; out tests ""; : > "$list"; out tests-file "$list"
-      printf '### Auryn test impact\nThe whole suite: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+      out selected ""; out total ""; out summary "$line"
+      printf '### Auryn test impact\n\n**%s**\n\n%s\n' "$line" "$1" >> "$GITHUB_STEP_SUMMARY"
       exit 0
     }
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
-      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)."
+      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)." \
+        "no coverage recorded yet"
     fi
     # Another run of this PR may create it first: auryn refuses to overwrite it then, and that's fine.
     $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" || exists "$pr_graph"
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
-    $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one."
+    $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
+      "the graph's commit is gone"
     $embedded || auryn graph expire "$pr_graph" "$TTL"
     head=$(git rev-parse HEAD)
     if [ "$head" = "$PR_HEAD_SHA" ]; then
