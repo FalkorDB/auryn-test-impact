@@ -13,6 +13,8 @@ set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+# One line: no newline may start another output in $GITHUB_OUTPUT, or another ::command::.
+oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
 # an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
@@ -50,7 +52,6 @@ pr_graph="${main_graph}__pr-${PR}"
 $embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"
 exists() { auryn graph info "$1" >/dev/null 2>&1; }
-out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 
 # `ingest repo . --ref SHA` builds a graph, or moves an existing one to SHA by delta sync, and
 # records the commit (`ingest dir`/`sync` record a content hash, which git can't compare).
@@ -163,19 +164,24 @@ case "$EVENT:$EVENT_ACTION" in
     ;;
   pull_request:*)
     out graph "$pr_graph"
-    everything() {  # no coverage to select from: run the whole suite
+    everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
+      local line; line=$(oneline "all tests selected (whole suite: $2)")   # no coverage: no count of the tests either
+      echo "::notice title=Auryn test impact::${line//%/%25}"
       echo "::notice::$1"
       out run-all true; out tests ""; : > "$list"; out tests-file "$list"
-      printf '### Auryn test impact\nThe whole suite: %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+      out selected ""; out total ""; out summary "$line"
+      printf '### Auryn test impact\n\n**%s**\n\n%s\n' "$line" "$1" >> "$GITHUB_STEP_SUMMARY"
       exit 0
     }
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
-      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)."
+      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)." \
+        "no coverage recorded yet"
     fi
     # Another run of this PR may create it first: auryn refuses to overwrite it then, and that's fine.
     $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" || exists "$pr_graph"
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
-    $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one."
+    $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
+      "the graph's commit is gone"
     $embedded || auryn graph expire "$pr_graph" "$TTL"
     head=$(git rev-parse HEAD)
     if [ "$head" = "$PR_HEAD_SHA" ]; then
@@ -207,15 +213,28 @@ case "$EVENT:$EVENT_ACTION" in
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
     out tests-file "$list"
+    # One line: the tests selected out of all the tests the coverage knows (the whole suite: all of them)
+    total=$(jq '.known_tests // 0' <<<"$sel")
+    if $all; then selected=$total; else selected=$(grep -c . "$list" || true); fi
+    line="$selected/$total tests selected"
+    if $all; then line="$line (whole suite: $why)"
+    elif [ "$total" -gt 0 ]; then line="$line ($(( (total - selected) * 100 / total ))% not run)"; fi
+    line=$(oneline "$line")   # $why holds the PR's file names: no newline may reach $GITHUB_OUTPUT
+    out selected "$selected"
+    out total "$total"
+    out summary "$line"
+    echo "::notice title=Auryn test impact::${line//%/%25}"
     {
       echo "### Auryn test impact"
+      echo
+      echo "**$line**"
+      echo
       if $all; then
-        echo "The whole suite: $why."
+        :
       elif [ ! -s "$list" ]; then
-        echo "**No tests selected:** no test runs the code this pull request changes."
+        echo "No test runs the code this pull request changes."
       else
-        # The count and why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
-        echo "**$(jq '.tests | length' <<<"$sel") tests selected**"
+        # Why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
         echo
         jq -r '[.tests[] | .[0] | if test("^covers ") then "run the changed code"
                  elif test("outside any function") then "a change outside a function, in a file they run"
