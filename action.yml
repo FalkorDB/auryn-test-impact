@@ -61,6 +61,15 @@ outputs:
   graph:
     description: The graph this run used.
     value: ${{ steps.run.outputs.graph }}
+  selected:
+    description: On a pull request, the number of tests to run (all of them when run-all is true).
+    value: ${{ steps.run.outputs.selected }}
+  total:
+    description: On a pull request, the number of tests the recorded coverage knows.
+    value: ${{ steps.run.outputs.total }}
+  summary:
+    description: 'On a pull request, one line: "100/300 tests selected (66% not run)", or "300/300 tests selected (whole suite: why)".'
+    value: ${{ steps.run.outputs.summary }}
 runs:
   using: composite
   steps:

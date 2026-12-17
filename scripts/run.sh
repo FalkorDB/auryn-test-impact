@@ -207,15 +207,27 @@ case "$EVENT:$EVENT_ACTION" in
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
     out tests-file "$list"
+    # One line: the tests selected out of all the tests the coverage knows (the whole suite: all of them)
+    total=$(jq '.known_tests // 0' <<<"$sel")
+    if $all; then selected=$total; else selected=$(grep -c . "$list" || true); fi
+    line="$selected/$total tests selected"
+    if $all; then line="$line (whole suite: $why)"
+    elif [ "$total" -gt 0 ]; then line="$line ($(( (total - selected) * 100 / total ))% not run)"; fi
+    out selected "$selected"
+    out total "$total"
+    out summary "$line"
+    echo "::notice title=Auryn test impact::$line"
     {
       echo "### Auryn test impact"
+      echo
+      echo "**$line**"
+      echo
       if $all; then
-        echo "The whole suite: $why."
+        :
       elif [ ! -s "$list" ]; then
-        echo "**No tests selected:** no test runs the code this pull request changes."
+        echo "No test runs the code this pull request changes."
       else
-        # The count and why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
-        echo "**$(jq '.tests | length' <<<"$sel") tests selected**"
+        # Why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
         echo
         jq -r '[.tests[] | .[0] | if test("^covers ") then "run the changed code"
                  elif test("outside any function") then "a change outside a function, in a file they run"

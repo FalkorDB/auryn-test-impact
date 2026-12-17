@@ -281,6 +281,8 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `tests` | The same ids, space-separated. Long lists don't fit an environment variable (128 KB); use `tests-file` |
 | `run-all` | `true` when the change needs the whole suite |
 | `graph` | The graph this run used |
+| `summary` | One line for a pull request: `100/300 tests selected (66% not run)`, or `300/300 tests selected (whole suite: pom.xml changed)`. It's also the run's notice and the step summary's headline |
+| `selected`, `total` | The two numbers: tests to run (all of them when `run-all` is `true`) and tests the recorded coverage knows |
 
 ## Using your own FalkorDB
 
