@@ -31,6 +31,7 @@ human_secs() {  # whole seconds -> "~35 s", "~42 min", "~1 h 5 min" (an estimate
 # The estimated seconds saved: the timed tests not run. Empty when no
 # test has a time (or this Auryn, older than FalkorDB/Auryn#1093, reports none); 0 when the whole suite runs.
 time_saved() {
+  if $all; then echo 0; return 0; fi  # the whole suite: nothing saved, timed or not
   [ -n "$sel" ] || return 0
   jq -r --argjson all "$all" 'if (.time // null) == null then empty
     elif $all then 0 else ((.time.all_s - .time.selected_s) | if . < 0 then 0 else . end | floor) end' <<<"$sel"
@@ -124,16 +125,23 @@ render_comment() {
 }
 
 # Post the comment, or update the one posted before: the token's own comment that starts with the
-# marker (anyone can paste the marker). Never fails the job: a token that can't write (a fork's
-# pull request) gets a notice.
+# marker (anyone can paste the marker). Not from a run of an older commit (a rerun, a delayed run):
+# its numbers would replace the newer ones. Never fails the job: a token that can't write (a fork's
+# pull request) or an API that doesn't answer in time gets a notice.
 post_comment() {
   local body=$1 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" tmp code id="" old="" page=1 found me
   tmp=$(mktemp)
   call() {  # method url [json] -> the HTTP status; the response in $tmp
     local data=(); [ $# -lt 3 ] || data=(--data "$3")
-    curl -sS -o "$tmp" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" \
+    curl -sS --connect-timeout 10 --max-time 30 -o "$tmp" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" \
       -H "Accept: application/vnd.github+json" ${data[@]+"${data[@]}"} "$2" 2>/dev/null || echo 000
   }
+  # the pull request's head now: a newer push makes this run's numbers old
+  if [ -n "${PR_HEAD_SHA:-}" ] && [ "$(call GET "$api/pulls/$PR")" = 200 ] \
+      && [ "$(jq -r '.head.sha // empty' "$tmp")" != "$PR_HEAD_SHA" ]; then
+    echo "::notice::Auryn test impact: the pull request has moved past $PR_HEAD_SHA; its comment is left to the newer run."
+    rm -f "$tmp"; return 0
+  fi
   # who posts: GITHUB_TOKEN can't read /user, and posts as github-actions[bot]; a personal token can
   me="github-actions[bot]"
   if [ "$(call GET "$GITHUB_API_URL/user")" = 200 ]; then me=$(jq -r '.login // empty' "$tmp"); fi

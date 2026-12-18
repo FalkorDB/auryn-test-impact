@@ -65,6 +65,8 @@ summary=$(render_summary); comment=$(render_comment)
 check "whole suite: headline" has "$summary" "**1,240 / 1,240 tests selected (whole suite: pom.xml changed)**"
 check "whole suite: no time saved" hasnt "$comment" "saved"
 check "whole suite: zero saved" test "$(time_saved)" = 0
+sel='{"tests": {}, "run_all": ["pom.xml"], "uncovered": [], "known_tests": 1240}'  # no timings
+check "whole suite, untimed: zero saved" test "$(time_saved)" = 0
 check "whole suite: no test list" hasnt "$summary" "The tests"
 
 # No coverage recorded yet
@@ -73,6 +75,7 @@ summary=$(render_summary); comment=$(render_comment)
 check "no coverage: headline" has "$summary" "**All tests selected (whole suite: no coverage recorded yet)**"
 check "no coverage: detail" has "$summary" "A push to main builds it."
 check "no coverage: comment" has "$comment" "All tests selected (whole suite: no coverage recorded yet)"
+check "no coverage: zero saved" test "$(time_saved)" = 0
 
 # A graph whose coverage knows no test yet, and nothing selected: not the whole suite
 sel='{"tests": {}, "run_all": [], "uncovered": [], "changed": [], "known_tests": 0}'
@@ -90,9 +93,10 @@ cat > "$fake/curl" <<'SH'
 #!/usr/bin/env bash
 # A fake GitHub issue-comments API, 100 per page. State: $FAKE/comments.json; $FAKE/log gets
 # "METHOD url". GET /user answers with $FAKE_LOGIN, or 403 (GITHUB_TOKEN's answer) when unset.
+case " $* " in *" --max-time "*) echo timed ;; *) echo untimed ;; esac >> "$FAKE/argv"
 o="" method=GET data="" url=""
 while [ $# -gt 0 ]; do
-  case "$1" in -o) o=$2; shift ;; -X) method=$2; shift ;; --data) data=$2; shift ;; -w|-H) shift ;; -sS) ;; *) url=$1 ;; esac
+  case "$1" in -o) o=$2; shift ;; -X) method=$2; shift ;; --data) data=$2; shift ;; -w|-H|--connect-timeout|--max-time) shift ;; -sS) ;; *) url=$1 ;; esac
   shift
 done
 echo "$method $url" >> "$FAKE/log"
@@ -100,6 +104,8 @@ db="$FAKE/comments.json"; [ -f "$db" ] || echo '[]' > "$db"
 if [ "$method" != GET ] && [ -n "${FAKE_WRITE_CODE:-}" ]; then echo '{}' > "$o"; printf %s "$FAKE_WRITE_CODE"; exit 0; fi
 me=${FAKE_LOGIN:-github-actions[bot]}
 case "$method:$url" in
+  GET:*/pulls/*)
+    jq -n --arg h "${FAKE_HEAD:-abc}" '{head: {sha: $h}}' > "$o"; printf 200 ;;
   GET:*/user)
     if [ -n "${FAKE_LOGIN:-}" ]; then jq -n --arg l "$FAKE_LOGIN" '{login: $l}' > "$o"; printf 200
     else echo '{"message": "Resource not accessible by integration"}' > "$o"; printf 403; fi ;;
@@ -110,7 +116,7 @@ case "$method:$url" in
 esac
 SH
 chmod +x "$fake/curl"
-export FAKE=$fake PATH="$fake:$PATH" GITHUB_API_URL=https://api.example GITHUB_REPOSITORY=o/r PR=5 TOKEN=x
+export FAKE=$fake PATH="$fake:$PATH" GITHUB_API_URL=https://api.example GITHUB_REPOSITORY=o/r PR=5 TOKEN=x PR_HEAD_SHA=abc
 # a reviewer's comment, and one quoting the marker
 jq -n --arg m "$COMMENT_MARKER" '[{id: 3, body: "a reviewer'"'"'s comment", user: {login: "rev"}},
   {id: 4, body: ($m + " quoted"), user: {login: "rev"}}]' > "$fake/comments.json"
@@ -134,6 +140,12 @@ jq -n --arg m "$COMMENT_MARKER" '[range(2600) | {id: (100 + .), body: "chatter",
   | .[2550] = {id: 9, body: ($m + "\nold numbers"), user: {login: "bot-user"}}' > "$fake/comments.json"
 : > "$fake/log"; FAKE_LOGIN=bot-user post_comment "$(render_comment)" >/dev/null
 check "comment: found on a late page: updated, not posted again" test "$(calls POST)$(calls PATCH)$(jq length "$fake/comments.json")" = "012600"
+check "comment: every API call has a time limit" test "$(sort -u "$fake/argv")" = timed
 check "comment: read up to its page" test "$(grep -c 'page=' "$fake/log")" -eq 26
+# a rerun of an older commit: the PR has moved on, its comment stays the newer run's
+selected=3
+: > "$fake/log"; out=$(FAKE_HEAD=def post_comment "$(render_comment)")
+check "comment: an older commit's run leaves it alone" test "$(calls POST)$(calls PATCH)" = "00"
+check "comment: and says why" has "$out" "moved past abc"
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

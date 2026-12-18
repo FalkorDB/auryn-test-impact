@@ -266,15 +266,25 @@ each push (left alone when the numbers haven't changed):
 > [Details →](#) *(the run's summary page)*
 
 The middle line shows only when some changed code has no test. The comment needs
-`pull-requests: write`:
+`pull-requests: write`. Grant it only to a job that runs this action and none of the pull
+request's code: a job that builds or runs that code would hand the token to it. Selecting tests
+runs no pull request code (Auryn parses it), so on pull requests one job can select and comment,
+and pass `tests` and `run-all` to the job that runs them:
 
 ```yaml
-permissions:
-  contents: read
-  actions: write
-  pull-requests: write                    # for comment: true
-
-# ...
+jobs:
+  select:                                 # runs none of the pull request's code
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write
+      pull-requests: write                # this job only
+    outputs:
+      tests: ${{ steps.auryn.outputs.tests }}
+      run-all: ${{ steps.auryn.outputs.run-all }}
+    steps:
+      - uses: actions/checkout@v4
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
         with:
