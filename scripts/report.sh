@@ -37,8 +37,10 @@ time_saved() {
 }
 
 headline() {  # "186 / 1,240 tests selected (85% not run)", or "(whole suite: why)"; $1 = short: no percentage
-  if [ -z "$total" ] || [ "$total" = 0 ]; then
+  if $all && { [ -z "$total" ] || [ "$total" = 0 ]; }; then  # no coverage: no count of the tests
     echo "All tests selected (whole suite: $why)"
+  elif [ -z "$total" ] || [ "$total" = 0 ]; then  # a graph whose coverage knows no test yet
+    echo "$(commas "${selected:-0}") tests selected (no test coverage recorded yet)"
   elif $all; then
     echo "$(commas "$selected") / $(commas "$total") tests selected (whole suite: $why)"
   elif [ "${1:-}" = short ]; then
@@ -121,23 +123,29 @@ render_comment() {
   echo "[Details →]($run_url)"
 }
 
-# Post the comment, or update the one posted before (found by its marker). Never fails the job:
-# a token that can't write (a fork's pull request) gets a notice.
+# Post the comment, or update the one posted before: the token's own comment that starts with the
+# marker (anyone can paste the marker). Never fails the job: a token that can't write (a fork's
+# pull request) gets a notice.
 post_comment() {
-  local body=$1 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" tmp code id="" old="" page=1 found
+  local body=$1 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" tmp code id="" old="" page=1 found me
   tmp=$(mktemp)
   call() {  # method url [json] -> the HTTP status; the response in $tmp
     local data=(); [ $# -lt 3 ] || data=(--data "$3")
     curl -sS -o "$tmp" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" \
       -H "Accept: application/vnd.github+json" ${data[@]+"${data[@]}"} "$2" 2>/dev/null || echo 000
   }
-  while [ "$page" -le 20 ]; do
+  # who posts: GITHUB_TOKEN can't read /user, and posts as github-actions[bot]; a personal token can
+  me="github-actions[bot]"
+  if [ "$(call GET "$GITHUB_API_URL/user")" = 200 ]; then me=$(jq -r '.login // empty' "$tmp"); fi
+  [ -n "$me" ] || me="github-actions[bot]"
+  while :; do  # every page: an older comment may sit past the first thousands
     code=$(call GET "$api/issues/$PR/comments?per_page=100&page=$page")
     if [ "$code" != 200 ]; then
       echo "::notice::Auryn test impact: can't read this pull request's comments (HTTP $code); no comment posted."
       rm -f "$tmp"; return 0
     fi
-    found=$(jq -c --arg m "$COMMENT_MARKER" '[.[] | select(.body | startswith($m))][0] // empty' "$tmp")
+    found=$(jq -c --arg m "$COMMENT_MARKER" --arg me "$me" \
+      '[.[] | select(.user.login == $me and (.body // "" | startswith($m)))][0] // empty' "$tmp")
     if [ -n "$found" ]; then
       id=$(jq -r .id <<<"$found"); old=$(jq -r .body <<<"$found"); break
     fi

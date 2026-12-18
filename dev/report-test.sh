@@ -74,6 +74,13 @@ check "no coverage: headline" has "$summary" "**All tests selected (whole suite:
 check "no coverage: detail" has "$summary" "A push to main builds it."
 check "no coverage: comment" has "$comment" "All tests selected (whole suite: no coverage recorded yet)"
 
+# A graph whose coverage knows no test yet, and nothing selected: not the whole suite
+sel='{"tests": {}, "run_all": [], "uncovered": [], "changed": [], "known_tests": 0}'
+all=false why="" selected=0 total=0 detail=""
+summary=$(render_summary)
+check "zero known: not the whole suite" hasnt "$summary" "whole suite"
+check "zero known: said so" has "$summary" "**0 tests selected (no test coverage recorded yet)**"
+
 check "human_secs" test "$(human_secs 0)|$(human_secs 45)|$(human_secs 3600)|$(human_secs 3930)" = "under 1 s|~45 s|~1 h|~1 h 6 min"
 check "commas" test "$(commas 7)|$(commas 1240)|$(commas 1234567)" = "7|1,240|1,234,567"
 
@@ -81,7 +88,8 @@ check "commas" test "$(commas 7)|$(commas 1240)|$(commas 1234567)" = "7|1,240|1,
 fake=$(mktemp -d); trap 'rm -rf "$fake"' EXIT
 cat > "$fake/curl" <<'SH'
 #!/usr/bin/env bash
-# A fake GitHub issue-comments API. State: $FAKE/comments.json; $FAKE/log gets "METHOD url".
+# A fake GitHub issue-comments API, 100 per page. State: $FAKE/comments.json; $FAKE/log gets
+# "METHOD url". GET /user answers with $FAKE_LOGIN, or 403 (GITHUB_TOKEN's answer) when unset.
 o="" method=GET data="" url=""
 while [ $# -gt 0 ]; do
   case "$1" in -o) o=$2; shift ;; -X) method=$2; shift ;; --data) data=$2; shift ;; -w|-H) shift ;; -sS) ;; *) url=$1 ;; esac
@@ -90,27 +98,42 @@ done
 echo "$method $url" >> "$FAKE/log"
 db="$FAKE/comments.json"; [ -f "$db" ] || echo '[]' > "$db"
 if [ "$method" != GET ] && [ -n "${FAKE_WRITE_CODE:-}" ]; then echo '{}' > "$o"; printf %s "$FAKE_WRITE_CODE"; exit 0; fi
-case "$method" in
-  GET) cp "$db" "$o"; printf 200 ;;
-  POST) jq --argjson b "$data" '. + [{id: 7, body: $b.body}]' "$db" > "$db.n" && mv "$db.n" "$db"; echo '{}' > "$o"; printf 201 ;;
-  PATCH) id=${url##*/}; jq --argjson b "$data" --argjson id "$id" 'map(if .id == $id then .body = $b.body else . end)' "$db" > "$db.n" && mv "$db.n" "$db"; echo '{}' > "$o"; printf 200 ;;
+me=${FAKE_LOGIN:-github-actions[bot]}
+case "$method:$url" in
+  GET:*/user)
+    if [ -n "${FAKE_LOGIN:-}" ]; then jq -n --arg l "$FAKE_LOGIN" '{login: $l}' > "$o"; printf 200
+    else echo '{"message": "Resource not accessible by integration"}' > "$o"; printf 403; fi ;;
+  GET:*)
+    page=${url##*page=}; jq --argjson p "$page" '.[($p - 1) * 100:$p * 100]' "$db" > "$o"; printf 200 ;;
+  POST:*) jq --argjson b "$data" --arg me "$me" '. + [{id: 7, body: $b.body, user: {login: $me}}]' "$db" > "$db.n" && mv "$db.n" "$db"; echo '{}' > "$o"; printf 201 ;;
+  PATCH:*) id=${url##*/}; jq --argjson b "$data" --argjson id "$id" 'map(if .id == $id then .body = $b.body else . end)' "$db" > "$db.n" && mv "$db.n" "$db"; echo '{}' > "$o"; printf 200 ;;
 esac
 SH
 chmod +x "$fake/curl"
 export FAKE=$fake PATH="$fake:$PATH" GITHUB_API_URL=https://api.example GITHUB_REPOSITORY=o/r PR=5 TOKEN=x
-echo '[{"id": 3, "body": "a reviewer'"'"'s comment"}]' > "$fake/comments.json"
+# a reviewer's comment, and one quoting the marker
+jq -n --arg m "$COMMENT_MARKER" '[{id: 3, body: "a reviewer'"'"'s comment", user: {login: "rev"}},
+  {id: 4, body: ($m + " quoted"), user: {login: "rev"}}]' > "$fake/comments.json"
 calls() { grep -c "^$1 " "$fake/log" || true; }
-: > "$fake/log"; post_comment "$comment" >/dev/null
-check "comment: posted once" test "$(calls POST)$(jq length "$fake/comments.json")" = "12"
+: > "$fake/log"; post_comment "$(render_comment)" >/dev/null
+check "comment: another's marker comment is not ours: posted once" test "$(calls POST)$(calls PATCH)$(jq length "$fake/comments.json")" = "103"
 : > "$fake/log"; run_url="https://github.com/o/r/actions/runs/43"; post_comment "$(render_comment)" >/dev/null
 check "comment: same numbers, a new run: left alone" test "$(calls POST)$(calls PATCH)" = "00"
 sel='{"tests": {"t/a.py::test_1": ["covers f"]}, "run_all": [], "uncovered": [], "known_tests": 300}'
 all=false why="" selected=1 total=300
 : > "$fake/log"; post_comment "$(render_comment)" >/dev/null
-check "comment: new numbers: updated in place" test "$(calls POST)$(calls PATCH)$(jq length "$fake/comments.json")" = "012"
-check "comment: updated body" has "$(jq -r '.[1].body' "$fake/comments.json")" "1 / 300 tests selected"
+check "comment: new numbers: updated in place" test "$(calls POST)$(calls PATCH)$(jq length "$fake/comments.json")" = "013"
+check "comment: updated body" has "$(jq -r '.[2].body' "$fake/comments.json")" "1 / 300 tests selected"
+check "comment: the quoting comment untouched" test "$(jq -r '.[1].body' "$fake/comments.json")" = "$COMMENT_MARKER quoted"
 selected=2
 : > "$fake/log"; out=$(FAKE_WRITE_CODE=403 post_comment "$(render_comment)")
 check "comment: no write access: a notice, not a failure" has "$out" "::notice::"
+
+# Ours past the 2,500th comment, by a personal token's user (GET /user answers)
+jq -n --arg m "$COMMENT_MARKER" '[range(2600) | {id: (100 + .), body: "chatter", user: {login: "rev"}}]
+  | .[2550] = {id: 9, body: ($m + "\nold numbers"), user: {login: "bot-user"}}' > "$fake/comments.json"
+: > "$fake/log"; FAKE_LOGIN=bot-user post_comment "$(render_comment)" >/dev/null
+check "comment: found on a late page: updated, not posted again" test "$(calls POST)$(calls PATCH)$(jq length "$fake/comments.json")" = "012600"
+check "comment: read up to its page" test "$(grep -c 'page=' "$fake/log")" -eq 26
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
