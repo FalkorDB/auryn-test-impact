@@ -39,6 +39,8 @@ Projects, each with its workflow in `dev/workflows/<project>.yml`:
 `auryn tests-for --json` output, and checks the sticky comment's post / update / leave-alone /
 no-access paths against a fake GitHub API. No Docker, network or Auryn needed; `--show` prints
 what it renders.
+`dev/install-test.sh` checks that the install ignores the checkout's own uv configuration (a pull
+request's `uv.toml` or `[tool.uv]` can't change where Auryn is installed from).
 
 ## Limits of act
 

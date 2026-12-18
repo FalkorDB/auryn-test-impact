@@ -11,6 +11,10 @@
 
 COMMENT_MARKER='<!-- auryn-test-impact -->'
 
+md_code() {  # PR-derived text (changed file names) as a Markdown code span: no formatting, links or HTML
+  printf '`%s`' "$(tr '`' "'" <<<"$1")"
+}
+
 commas() {  # 1240 -> 1,240
   local n=$1 out=""
   while [ ${#n} -gt 3 ]; do out=",${n: -3}$out"; n=${n:0:${#n}-3}; done
@@ -39,11 +43,11 @@ time_saved() {
 
 headline() {  # "186 / 1,240 tests selected (85% not run)", or "(whole suite: why)"; $1 = short: no percentage
   if $all && { [ -z "$total" ] || [ "$total" = 0 ]; }; then  # no coverage: no count of the tests
-    echo "All tests selected (whole suite: $why)"
+    echo "All tests selected (whole suite: $(md_code "$why"))"
   elif [ -z "$total" ] || [ "$total" = 0 ]; then  # a graph whose coverage knows no test yet
     echo "$(commas "${selected:-0}") tests selected (no test coverage recorded yet)"
   elif $all; then
-    echo "$(commas "$selected") / $(commas "$total") tests selected (whole suite: $why)"
+    echo "$(commas "$selected") / $(commas "$total") tests selected (whole suite: $(md_code "$why"))"
   elif [ "${1:-}" = short ]; then
     echo "$(commas "$selected") / $(commas "$total") tests selected"
   else
@@ -64,7 +68,7 @@ render_summary() {
     return 0
   fi
   saved=$(time_saved)
-  if [ -z "$saved" ]; then
+  if ! jq -e '(.time // null) != null' <<<"$sel" >/dev/null; then  # whole suite or not: say why no estimate
     echo "- Time saved: no test timings recorded yet."
   elif ! $all; then
     echo "- Estimated time saved: $(human_secs "$saved")$(jq -r '.time as $t
@@ -110,7 +114,7 @@ render_summary() {
 render_comment() {
   local head saved n
   head=$(headline short)
-  [ ${#head} -le 300 ] || head="${head:0:297}..."   # a long list of changed build files
+  [ ${#head} -le 300 ] || head="${head:0:296}...\`"   # a long list of changed build files (the span closed)
   saved=$(time_saved)
   if [ -n "$saved" ] && ! $all && [ "$saved" -gt 0 ]; then head="$head · $(human_secs "$saved") saved"; fi
   echo "$COMMENT_MARKER"
@@ -137,9 +141,14 @@ post_comment() {
       -H "Accept: application/vnd.github+json" ${data[@]+"${data[@]}"} "$2" 2>/dev/null || echo 000
   }
   # the pull request's head now: a newer push makes this run's numbers old
-  if [ -n "${PR_HEAD_SHA:-}" ] && [ "$(call GET "$api/pulls/$PR")" = 200 ] \
-      && [ "$(jq -r '.head.sha // empty' "$tmp")" != "$PR_HEAD_SHA" ]; then
-    echo "::notice::Auryn test impact: the pull request has moved past $PR_HEAD_SHA; its comment is left to the newer run."
+  # (unverified -- an API error, a timeout -- counts as moved: never post on a head not confirmed)
+  code=$(call GET "$api/pulls/$PR")
+  if [ "$code" != 200 ]; then
+    echo "::notice::Auryn test impact: can't read the pull request's head (HTTP $code); no comment posted."
+    rm -f "$tmp"; return 0
+  fi
+  if [ "$(jq -r '.head.sha // empty' "$tmp")" != "${PR_HEAD_SHA:-}" ]; then
+    echo "::notice::Auryn test impact: the pull request has moved past ${PR_HEAD_SHA:-this run}; its comment is left to the newer run."
     rm -f "$tmp"; return 0
   fi
   # who posts: GITHUB_TOKEN can't read /user, and posts as github-actions[bot]; a personal token can

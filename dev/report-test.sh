@@ -62,19 +62,25 @@ sel='{"tests": {}, "run_all": ["pom.xml"], "uncovered": [], "changed": [], "know
   "time": {"timed_tests": 1240, "all_s": 2900, "selected_timed": 1240, "selected_s": 2900}}'
 all=true why="pom.xml changed" selected=1240 total=1240
 summary=$(render_summary); comment=$(render_comment)
-check "whole suite: headline" has "$summary" "**1,240 / 1,240 tests selected (whole suite: pom.xml changed)**"
+check "whole suite: headline" has "$summary" "**1,240 / 1,240 tests selected (whole suite: \`pom.xml changed\`)**"
 check "whole suite: no time saved" hasnt "$comment" "saved"
 check "whole suite: zero saved" test "$(time_saved)" = 0
 sel='{"tests": {}, "run_all": ["pom.xml"], "uncovered": [], "known_tests": 1240}'  # no timings
 check "whole suite, untimed: zero saved" test "$(time_saved)" = 0
+check "whole suite, untimed: says no timings" has "$(render_summary)" "no test timings recorded yet"
+# a changed file's name is the PR's: in the comment it is a code span, never Markdown
+why='[x](https://example.com) `b` changed'
+comment=$(render_comment)
+check "PR text: a code span" has "$comment" "(whole suite: \`[x](https://example.com) 'b' changed\`)"
+why="pom.xml changed"
 check "whole suite: no test list" hasnt "$summary" "The tests"
 
 # No coverage recorded yet
 sel="" all=true why="no coverage recorded yet" selected="" total="" detail="A push to main builds it."
 summary=$(render_summary); comment=$(render_comment)
-check "no coverage: headline" has "$summary" "**All tests selected (whole suite: no coverage recorded yet)**"
+check "no coverage: headline" has "$summary" "**All tests selected (whole suite: \`no coverage recorded yet\`)**"
 check "no coverage: detail" has "$summary" "A push to main builds it."
-check "no coverage: comment" has "$comment" "All tests selected (whole suite: no coverage recorded yet)"
+check "no coverage: comment" has "$comment" "All tests selected (whole suite: \`no coverage recorded yet\`)"
 check "no coverage: zero saved" test "$(time_saved)" = 0
 
 # A graph whose coverage knows no test yet, and nothing selected: not the whole suite
@@ -105,6 +111,7 @@ if [ "$method" != GET ] && [ -n "${FAKE_WRITE_CODE:-}" ]; then echo '{}' > "$o";
 me=${FAKE_LOGIN:-github-actions[bot]}
 case "$method:$url" in
   GET:*/pulls/*)
+    if [ -n "${FAKE_PULL_CODE:-}" ]; then echo '{}' > "$o"; printf %s "$FAKE_PULL_CODE"; exit 0; fi
     jq -n --arg h "${FAKE_HEAD:-abc}" '{head: {sha: $h}}' > "$o"; printf 200 ;;
   GET:*/user)
     if [ -n "${FAKE_LOGIN:-}" ]; then jq -n --arg l "$FAKE_LOGIN" '{login: $l}' > "$o"; printf 200
@@ -147,5 +154,9 @@ selected=3
 : > "$fake/log"; out=$(FAKE_HEAD=def post_comment "$(render_comment)")
 check "comment: an older commit's run leaves it alone" test "$(calls POST)$(calls PATCH)" = "00"
 check "comment: and says why" has "$out" "moved past abc"
+# the head can't be read (an API error, a timeout): unverified, so no comment
+: > "$fake/log"; out=$(FAKE_PULL_CODE=500 post_comment "$(render_comment)")
+check "comment: unreadable head: left alone" test "$(calls POST)$(calls PATCH)" = "00"
+check "comment: unreadable head: a notice" has "$out" "can't read the pull request's head"
 
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
