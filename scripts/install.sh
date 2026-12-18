@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Install Auryn into its own virtualenv, so it never touches the project's Python.
 set -euo pipefail
+# This runs in the checkout, which on a pull request is the PR's: uv must not read its uv.toml or
+# pyproject.toml ([tool.uv] index-url, sources...), which could change where Auryn comes from.
+export UV_NO_CONFIG=1
 venv="$RUNNER_TEMP/auryn-venv"
 # uv (from the setup-uv step) installs in ~3 s what pip takes ~30 s for. --python takes the given
 # interpreter if it is 3.12+, else uv fetches a 3.12.
-uv venv --quiet --python "$("$PY" -c 'import sys; print(sys.executable if sys.version_info >= (3, 12) else "3.12")' 2>/dev/null || echo 3.12)" "$venv"
+uv venv --quiet --python "$("$PY" -I -c 'import sys; print(sys.executable if sys.version_info >= (3, 12) else "3.12")' 2>/dev/null || echo 3.12)" "$venv"
 if [ -n "$WHEELS" ]; then
   # Development: wheels built from a local checkout (dev/build-wheels.sh).
   extra=(); [ "$EMBEDDED" = true ] && extra=(--find-links "$WHEELS" "auryn-core[embedded]")

@@ -45,6 +45,9 @@ inputs:
       The Auryn language plugins to install, space-separated (e.g. "typescript", "python rust").
       Empty = the ones for the file types in the repository. Only the code tests run matters.
     default: ""
+  comment:
+    description: "\"true\": on a pull request, keep one short comment with the numbers (tests selected, time saved, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it."
+    default: "false"
   auryn-wheels:
     description: Development only. A folder of Auryn wheels to install instead of PyPI.
     default: ""
@@ -70,6 +73,9 @@ outputs:
   summary:
     description: 'On a pull request, one line: "100/300 tests selected (66% not run)", or "300/300 tests selected (whole suite: why)".'
     value: ${{ steps.run.outputs.summary }}
+  time-saved:
+    description: On a pull request, the estimated seconds saved (the time the tests not selected took when last recorded); 0 when the whole suite runs, empty when no test has a recorded time.
+    value: ${{ steps.run.outputs.time-saved }}
 runs:
   using: composite
   steps:
@@ -78,6 +84,8 @@ runs:
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       with:
         enable-cache: false   # restoring a cache costs more than uv's ~3 s install
+        # explicit, so a pull request's own uv.toml / pyproject (`required-version`) can't pick it
+        version: "0.12.1"
     - name: Install Auryn
       id: install
       if: "!(inputs.falkordb-host == '' && github.event.action == 'closed')"
@@ -131,6 +139,7 @@ runs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         TOKEN: ${{ inputs.github-token }}
+        COMMENT: ${{ inputs.comment }}
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
     - name: Save the graph
       if: steps.run.outputs.save == 'true'
