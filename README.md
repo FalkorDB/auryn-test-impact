@@ -251,13 +251,12 @@ The list itself is folded under **The tests**, with the reason each one was pick
 - **Default branch:** every push updates the graph to the new commit, reading only the files that
   changed, and runs again the tests the push affects, to record their coverage. Every other test's
   coverage still holds: nothing it runs changed. The nightly run records every test again.
-- **Pull requests:** each one starts from the default branch's graph and keeps its own after that,
-  moved to the PR's latest commit on every push. GitHub scopes the cache so that a pull request
-  sees its own entries and the default branch's, never another pull request's. Tests are selected
-  from the diff between the PR and the commit it branched off.
-- **The cache:** one entry per branch and pull request (a few MB; FalkorDB's graph is 17 MB).
-  Each run replaces its entry, and closing a pull request removes its entry. GitHub drops entries
-  unused for 7 days.
+- **Pull requests:** every run starts from the default branch's newest graph, with the coverage
+  recorded there so far, and moves it to the PR's latest commit (a delta sync: seconds). A pull
+  request saves no graph of its own, so a later recording on the default branch is never hidden
+  from it. Tests are selected from the diff between the PR and the commit it branched off.
+- **The cache:** one entry for the default branch (a few MB; FalkorDB's graph is 17 MB). Each push
+  replaces it. GitHub drops entries unused for 7 days.
 - **Selection:** a test runs when the lines it executed changed. A change that touches only
   comments, blank lines or docstrings can't change any test's outcome, so it runs nothing.
 

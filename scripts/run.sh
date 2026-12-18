@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # The flow, per event. Two homes for the graph:
-#   embedded (default): a FalkorDB in this job; the graph comes from the Actions cache and goes
-#     back to it. GitHub scopes the cache, so a pull request sees its own graph or the default
-#     branch's, never another pull request's.
-#   a FalkorDB server (falkordb-host): the default branch's graph, and a copy per pull request.
+#   embedded (default): a FalkorDB in this job; the graph comes from the Actions cache, and a push
+#     to the default branch puts it back. A pull request reads the default branch's newest graph
+#     and saves none: its next run starts from the newest again.
+#   a FalkorDB server (falkordb-host): the default branch's graph, and a copy per pull request,
+#     copied afresh on every run of it.
 # push to the default branch -> move the graph to the pushed commit; re-record the coverage of the
 #                               tests the push changed (all of them on a scheduled/manual run)
-# pull_request opened/synced -> move the graph (its own, else the default branch's) to the PR's
-#                               commit, select tests
+# pull_request opened/synced -> move the default branch's graph to the PR's commit, select tests
+#                               (embedded: not saved; the next run starts from the newest again)
 # pull_request closed        -> server: delete the PR's graph (embedded: tidy.sh drops its entries)
 set -euo pipefail
 
@@ -177,8 +178,17 @@ case "$EVENT:$EVENT_ACTION" in
       everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)." \
         "no coverage recorded yet"
     fi
-    # Another run of this PR may create it first: auryn refuses to overwrite it then, and that's fine.
-    $embedded || exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" || exists "$pr_graph"
+    # A fresh copy every run: the default branch's coverage may have been recorded again since the
+    # last one (its tests' "failed last run" flags too). GRAPH.COPY is atomic, and so is --replace's
+    # rename into place. Auryn before 1.1.1 has no --replace: it keeps the PR's first copy; another
+    # run of this PR may create it first then, and auryn refuses to overwrite it, which is fine.
+    if ! $embedded && exists "$main_graph"; then
+      if auryn graph copy --help 2>/dev/null | grep -q -- --replace; then
+        auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" --replace
+      else
+        exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" || exists "$pr_graph"
+      fi
+    fi
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
       "the graph's commit is gone"
@@ -249,7 +259,8 @@ case "$EVENT:$EVENT_ACTION" in
         echo "</details>"
       fi
     } >> "$GITHUB_STEP_SUMMARY"
-    keep   # the PR's next run starts from here
+    # The graph isn't kept: the PR's next run starts again from the default branch's newest graph,
+    # with any coverage recorded there since (a delta sync to the PR's commit takes seconds).
     ;;
   *)
     echo "Event $EVENT is not handled."

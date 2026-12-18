@@ -89,8 +89,12 @@ runs:
         LANGUAGES: ${{ inputs.languages }}
         EMBEDDED: ${{ inputs.falkordb-host == '' }}
       run: '"$GITHUB_ACTION_PATH/scripts/install.sh"'
-    # Embedded: the newest graph this run may see. GitHub scopes the cache: a pull request finds
-    # its own entries, else the base branch's -- never another pull request's. The number after
+    # Embedded: the newest graph this run may see: the newest the default branch saved. Only pushes
+    # (and scheduled/manual runs) save one, under "-b-": GitHub searches a pull request's own cache
+    # scope first, so a graph a pull request saved would hide every coverage recording the default
+    # branch made after it (its tests' "failed last run" flags too). The un-marked prefix, which
+    # graphs saved before 1.3.1 carry, is a fallback for those runs only: a pull request's scope may
+    # still hold one of its own. The number after
     # auryn-graph- goes up when an older Auryn's graphs must not be reused (2: graphs recorded by
     # Auryn 1.2.1 or earlier flag every function with a multi-line Python signature as code every
     # test depends on, and keep those flags; 3: graphs from the full install keep the nodes of plugins
@@ -102,8 +106,10 @@ runs:
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ runner.temp }}/auryn-graph
-        key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-
+        key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-
+          ${{ !startsWith(github.event_name, 'pull_request') && format('auryn-graph-3-{0}-{1}-', inputs.graph, steps.install.outputs.plugins) || '' }}
     - name: Select tests
       id: run
       shell: bash
@@ -131,7 +137,7 @@ runs:
       uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: ${{ runner.temp }}/auryn-graph
-        key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
     # Keep one entry per branch or pull request: the cache is the repository's, shared with its
     # other caches, and GitHub evicts the oldest first when it fills. PREFIX leaves out the plugin
     # set, so entries built with an earlier set go too.
@@ -142,6 +148,6 @@ runs:
       env:
         TOKEN: ${{ inputs.github-token }}
         PREFIX: auryn-graph-3-${{ inputs.graph }}-
-        KEEP: ${{ steps.run.outputs.save == 'true' && format('auryn-graph-3-{0}-{1}-{2}-{3}-{4}', inputs.graph, steps.install.outputs.plugins, github.sha, github.run_id, github.run_attempt) || '' }}
+        KEEP: ${{ steps.run.outputs.save == 'true' && format('auryn-graph-3-{0}-{1}-b-{2}-{3}-{4}', inputs.graph, steps.install.outputs.plugins, github.sha, github.run_id, github.run_attempt) || '' }}
         REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/merge', github.event.pull_request.number) || github.ref }}
       run: '"$GITHUB_ACTION_PATH/scripts/tidy.sh"'
