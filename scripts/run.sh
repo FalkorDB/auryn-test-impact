@@ -17,6 +17,8 @@ out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
 # One line: no newline may start another output in $GITHUB_OUTPUT, or another ::command::.
 oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
+# shellcheck source=scripts/report.sh
+. "$(dirname "$0")/report.sh"
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
 # an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
 agents=(); case "$(auryn install --help 2>/dev/null || true)" in *--no-agents*) agents=(--no-agents) ;; esac
@@ -165,13 +167,20 @@ case "$EVENT:$EVENT_ACTION" in
     ;;
   pull_request:*)
     out graph "$pr_graph"
+    run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+    report() {  # the step summary (in full), the time-saved output, and the PR comment if asked for
+      render_summary >> "$GITHUB_STEP_SUMMARY"
+      out time-saved "$(time_saved)"
+      if [ "${COMMENT:-false}" = true ]; then post_comment "$(render_comment)"; fi
+    }
     everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
       local line; line=$(oneline "all tests selected (whole suite: $2)")   # no coverage: no count of the tests either
       echo "::notice title=Auryn test impact::${line//%/%25}"
       echo "::notice::$1"
       out run-all true; out tests ""; : > "$list"; out tests-file "$list"
       out selected ""; out total ""; out summary "$line"
-      printf '### Auryn test impact\n\n**%s**\n\n%s\n' "$line" "$1" >> "$GITHUB_STEP_SUMMARY"
+      sel="" all=true why="$2" selected="" total="" detail="$1"
+      report
       exit 0
     }
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
@@ -234,31 +243,8 @@ case "$EVENT:$EVENT_ACTION" in
     out total "$total"
     out summary "$line"
     echo "::notice title=Auryn test impact::${line//%/%25}"
-    {
-      echo "### Auryn test impact"
-      echo
-      echo "**$line**"
-      echo
-      if $all; then
-        :
-      elif [ ! -s "$list" ]; then
-        echo "No test runs the code this pull request changes."
-      else
-        # Why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
-        echo
-        jq -r '[.tests[] | .[0] | if test("^covers ") then "run the changed code"
-                 elif test("outside any function") then "a change outside a function, in a file they run"
-                 elif test(" changed$") then "a changed file they run"
-                 else . end]
-               | group_by(.) | map({r: .[0], n: length}) | sort_by(-.n)[] | "- \(.n): \(.r)"' <<<"$sel"
-        echo
-        echo "<details><summary>The tests</summary>"
-        echo
-        jq -r '.tests | to_entries | .[:500][] | "- `\(.key)`: \(.value | join("; "))"' <<<"$sel"
-        jq -r '.tests | length | if . > 500 then "- … and \(. - 500) more (all of them are in the step log)" else empty end' <<<"$sel"
-        echo "</details>"
-      fi
-    } >> "$GITHUB_STEP_SUMMARY"
+    why=$(oneline "$why")
+    report
     # The graph isn't kept: the PR's next run starts again from the default branch's newest graph,
     # with any coverage recorded there since (a delta sync to the PR's commit takes seconds).
     ;;

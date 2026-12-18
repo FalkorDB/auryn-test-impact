@@ -235,16 +235,54 @@ Until this has run once, pull requests run the whole suite.
 
 ### 3. Open a pull request
 
-The **Run the selected tests** step runs only the affected tests. The job's summary page, and a
-notice on the pull request's checks, say how many out of all of them, and why:
+The **Run the selected tests** step runs only the affected tests. The job's summary page holds
+the report, and a notice on the pull request's checks gives its headline:
 
 ```
-14/312 tests selected (95% not run)
+14 / 312 tests selected (95% not run)
+- Estimated time saved: ~6 min (the unselected tests' time at the last recording).
+- Coverage: every changed function is run by a known test, and those tests are selected.
+Why these tests:
 - 14: run the changed code
 ▸ The tests
 ```
 
-The list itself is folded under **The tests**, with the reason each one was picked.
+- **Time saved** is an estimate: the time the tests not selected took when their coverage was last
+  recorded (Auryn records it, from FalkorDB/Auryn#1093 on, for pytest, Jest, Vitest, Go, Cargo and custom runners; not yet
+  for JUnit). Before any time is recorded it says so.
+- **Coverage** is stated, not scored: either every changed function is run by a known test, or the
+  report lists the changed functions no test runs.
+- The list itself is folded under **The tests**, with the reason each one was picked.
+
+#### A comment on the pull request (optional)
+
+With `comment: true`, the action keeps one short comment on the pull request, edited in place on
+each push (left alone when the numbers haven't changed):
+
+> **Auryn test impact:** 186 / 1,240 tests selected · ~42 min saved
+>
+> 3 changed functions run by no known test.
+>
+> [Details →](#) *(the run's summary page)*
+
+The middle line shows only when some changed code has no test. The comment needs
+`pull-requests: write`:
+
+```yaml
+permissions:
+  contents: read
+  actions: write
+  pull-requests: write                    # for comment: true
+
+# ...
+      - id: auryn
+        uses: FalkorDB/auryn-test-impact@v1
+        with:
+          comment: true
+```
+
+A pull request from a fork gets a read-only token: the job then notes that it couldn't comment
+and carries on.
 
 ## How it works
 
@@ -273,6 +311,7 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `default-branch` | the repository's | |
 | `auryn-version` | latest | Pin an Auryn version |
 | `languages` | detected | Auryn language plugins to install, space-separated (`typescript`, `python rust`). By default, the ones for the file types in the repository |
+| `comment` | `false` | `true`: keep one short comment on the pull request with the numbers and a link to the report. Needs `pull-requests: write` |
 
 | Output | |
 |---|---|
@@ -281,6 +320,7 @@ The list itself is folded under **The tests**, with the reason each one was pick
 | `run-all` | `true` when the change needs the whole suite |
 | `graph` | The graph this run used |
 | `summary` | One line for a pull request: `100/300 tests selected (66% not run)`, or `300/300 tests selected (whole suite: pom.xml changed)`. It's also the run's notice and the step summary's headline |
+| `time-saved` | The estimated seconds saved: the time the tests not selected took when last recorded. `0` when the whole suite runs, empty when no test has a recorded time |
 | `selected`, `total` | The two numbers: tests to run (all of them when `run-all` is `true`) and tests the recorded coverage knows. Empty when there's no coverage to count from yet (`summary` then says `all tests selected (whole suite: …)`) |
 
 ## Using your own FalkorDB

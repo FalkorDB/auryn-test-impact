@@ -33,6 +33,13 @@ Projects, each with its workflow in `dev/workflows/<project>.yml`:
   edits here run without committing or tagging.
 - After changing Auryn itself, run `dev/build-wheels.sh` again.
 
+## The pull request report, offline
+
+`dev/report-test.sh` renders the step summary and the PR comment (`scripts/report.sh`) from sample
+`auryn tests-for --json` output, and checks the sticky comment's post / update / leave-alone /
+no-access paths against a fake GitHub API. No Docker, network or Auryn needed; `--show` prints
+what it renders.
+
 ## Limits of act
 
 act's runner image is a smaller Ubuntu than GitHub's, and the event payload is the hand-written

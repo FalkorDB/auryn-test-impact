@@ -1,0 +1,161 @@
+# shellcheck shell=bash disable=SC2154  # sourced: run.sh (or dev/report-test.sh) sets the variables below
+# The pull request report, sourced by run.sh: the step summary (the full report) and the sticky PR
+# comment (the short one). The render_* functions only print, so dev/report-test.sh can run them
+# offline on a sample `auryn tests-for --json`.
+#
+# They read these variables:
+#   sel       the tests-for JSON ("" when there is none: no coverage recorded yet)
+#   all       true when the whole suite runs; why = the reason
+#   selected, total   the two counts (empty when there is no coverage to count from)
+#   run_url   the run's page, whose summary holds the full report
+
+COMMENT_MARKER='<!-- auryn-test-impact -->'
+
+commas() {  # 1240 -> 1,240
+  local n=$1 out=""
+  while [ ${#n} -gt 3 ]; do out=",${n: -3}$out"; n=${n:0:${#n}-3}; done
+  echo "$n$out"
+}
+
+human_secs() {  # whole seconds -> "~35 s", "~42 min", "~1 h 5 min" (an estimate)
+  local s=$1
+  if [ "$s" -lt 1 ]; then echo "under 1 s"
+  elif [ "$s" -lt 60 ]; then echo "~$s s"
+  elif [ "$s" -lt 3600 ]; then echo "~$(( (s + 30) / 60 )) min"
+  else
+    local m=$(( (s + 30) / 60 ))
+    if [ $(( m % 60 )) -eq 0 ]; then echo "~$(( m / 60 )) h"; else echo "~$(( m / 60 )) h $(( m % 60 )) min"; fi
+  fi
+}
+
+# The estimated seconds saved: the timed tests not run. Empty when no
+# test has a time (or this Auryn, older than FalkorDB/Auryn#1093, reports none); 0 when the whole suite runs.
+time_saved() {
+  [ -n "$sel" ] || return 0
+  jq -r --argjson all "$all" 'if (.time // null) == null then empty
+    elif $all then 0 else ((.time.all_s - .time.selected_s) | if . < 0 then 0 else . end | floor) end' <<<"$sel"
+}
+
+headline() {  # "186 / 1,240 tests selected (85% not run)", or "(whole suite: why)"; $1 = short: no percentage
+  if [ -z "$total" ] || [ "$total" = 0 ]; then
+    echo "All tests selected (whole suite: $why)"
+  elif $all; then
+    echo "$(commas "$selected") / $(commas "$total") tests selected (whole suite: $why)"
+  elif [ "${1:-}" = short ]; then
+    echo "$(commas "$selected") / $(commas "$total") tests selected"
+  else
+    echo "$(commas "$selected") / $(commas "$total") tests selected ($(( (total - selected) * 100 / total ))% not run)"
+  fi
+}
+
+uncovered_count() { [ -n "$sel" ] && jq '(.uncovered // []) | length' <<<"$sel" || echo 0; }
+
+render_summary() {
+  local saved n
+  echo "### Auryn test impact"
+  echo
+  echo "**$(headline)**"
+  echo
+  if [ -z "$sel" ]; then
+    [ -z "${detail:-}" ] || echo "$detail"
+    return 0
+  fi
+  saved=$(time_saved)
+  if [ -z "$saved" ]; then
+    echo "- Time saved: no test timings recorded yet."
+  elif ! $all; then
+    echo "- Estimated time saved: $(human_secs "$saved")$(jq -r '.time as $t
+        | " (the unselected tests'"'"' time at the last recording"
+          + (if $t.timed_tests < (.known_tests // 0) then "; \($t.timed_tests) of \(.known_tests) tests have a time" else "" end)
+          + ")"' <<<"$sel")."
+  fi
+  n=$(uncovered_count)
+  if [ "$n" -gt 0 ]; then
+    echo "- Coverage: $n changed function$([ "$n" = 1 ] || echo s) run by no known test."
+    echo
+    echo "<details><summary>Changed functions no test runs</summary>"
+    echo
+    jq -r '.uncovered[:100][] | "- `\(.)`"' <<<"$sel"
+    jq -r '.uncovered | length | if . > 100 then "- … and \(. - 100) more" else empty end' <<<"$sel"
+    echo "</details>"
+  elif jq -e '(.changed // [1]) | length > 0' <<<"$sel" >/dev/null; then
+    echo "- Coverage: every changed function is run by a known test$($all || echo ", and those tests are selected")."
+  fi
+  $all && return 0
+  echo
+  if ! jq -e '.tests | length > 0' <<<"$sel" >/dev/null; then
+    echo "No test runs the code this pull request changes."
+    return 0
+  fi
+  # Why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
+  echo "Why these tests:"
+  jq -r '[.tests[] | .[0] | if test("^covers ") then "run the changed code"
+           elif test("outside any function") then "a change outside a function, in a file they run"
+           elif test(" changed$") then "a changed file they run"
+           else . end]
+         | group_by(.) | map({r: .[0], n: length}) | sort_by(-.n)[] | "- \(.n): \(.r)"' <<<"$sel"
+  echo
+  echo "<details><summary>The tests</summary>"
+  echo
+  jq -r '.tests | to_entries | .[:500][] | "- `\(.key)`: \(.value | join("; "))"' <<<"$sel"
+  jq -r '.tests | length | if . > 500 then "- … and \(. - 500) more (all of them are in the step log)" else empty end' <<<"$sel"
+  echo "</details>"
+}
+
+# The sticky comment: a few lines, the numbers only. Its last line (the link) changes every run;
+# post_comment leaves the comment alone when the rest is unchanged.
+render_comment() {
+  local head saved n
+  head=$(headline short)
+  [ ${#head} -le 300 ] || head="${head:0:297}..."   # a long list of changed build files
+  saved=$(time_saved)
+  if [ -n "$saved" ] && ! $all && [ "$saved" -gt 0 ]; then head="$head · $(human_secs "$saved") saved"; fi
+  echo "$COMMENT_MARKER"
+  echo "**Auryn test impact:** $head"
+  n=$(uncovered_count)
+  if [ "$n" -gt 0 ]; then
+    echo
+    echo "$n changed function$([ "$n" = 1 ] || echo s) run by no known test."
+  fi
+  echo
+  echo "[Details →]($run_url)"
+}
+
+# Post the comment, or update the one posted before (found by its marker). Never fails the job:
+# a token that can't write (a fork's pull request) gets a notice.
+post_comment() {
+  local body=$1 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" tmp code id="" old="" page=1 found
+  tmp=$(mktemp)
+  call() {  # method url [json] -> the HTTP status; the response in $tmp
+    local data=(); [ $# -lt 3 ] || data=(--data "$3")
+    curl -sS -o "$tmp" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $TOKEN" \
+      -H "Accept: application/vnd.github+json" ${data[@]+"${data[@]}"} "$2" 2>/dev/null || echo 000
+  }
+  while [ "$page" -le 20 ]; do
+    code=$(call GET "$api/issues/$PR/comments?per_page=100&page=$page")
+    if [ "$code" != 200 ]; then
+      echo "::notice::Auryn test impact: can't read this pull request's comments (HTTP $code); no comment posted."
+      rm -f "$tmp"; return 0
+    fi
+    found=$(jq -c --arg m "$COMMENT_MARKER" '[.[] | select(.body | startswith($m))][0] // empty' "$tmp")
+    if [ -n "$found" ]; then
+      id=$(jq -r .id <<<"$found"); old=$(jq -r .body <<<"$found"); break
+    fi
+    [ "$(jq length "$tmp")" -lt 100 ] && break
+    page=$((page + 1))
+  done
+  # the same numbers as last time (the run link aside): leave it, no notification
+  if [ -n "$id" ] && [ "$(grep -v '^\[Details →\]' <<<"$old")" = "$(grep -v '^\[Details →\]' <<<"$body")" ]; then
+    echo "The pull request's Auryn comment is up to date."
+    rm -f "$tmp"; return 0
+  fi
+  local data; data=$(jq -n --arg b "$body" '{body: $b}')
+  if [ -n "$id" ]; then code=$(call PATCH "$api/issues/comments/$id" "$data")
+  else code=$(call POST "$api/issues/$PR/comments" "$data"); fi
+  case "$code" in
+    200|201) if [ -n "$id" ]; then echo "Pull request comment updated."; else echo "Pull request comment posted."; fi ;;
+    *) echo "::notice::Auryn test impact: can't write the pull request comment (HTTP $code: a fork's pull request, or no 'pull-requests: write'?)." ;;
+  esac
+  rm -f "$tmp"
+  return 0
+}
