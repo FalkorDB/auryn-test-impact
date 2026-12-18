@@ -84,6 +84,8 @@ runs:
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       with:
         enable-cache: false   # restoring a cache costs more than uv's ~3 s install
+        # explicit, so a pull request's own uv.toml / pyproject (`required-version`) can't pick it
+        version: "0.12.1"
     - name: Install Auryn
       id: install
       if: "!(inputs.falkordb-host == '' && github.event.action == 'closed')"
