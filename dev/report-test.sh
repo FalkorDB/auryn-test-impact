@@ -27,14 +27,13 @@ sel='{"tests": {"t/a.py::test_1": ["covers pkg/a.py::f"], "t/a.py::test_2": ["co
 all=false why="" selected=186 total=1240
 summary=$(render_summary); comment=$(render_comment)
 check "headline with thousands" has "$summary" "**186 / 1,240 tests selected (85% not run)**"
-check "time saved, estimated" has "$summary" "Estimated time saved: ~42 min (the unselected tests' time at the last recording)."
+check "no time estimate in the summary" hasnt "$summary" "saved"
 check "uncovered counted" has "$summary" "2 changed functions run by no known test."
 check "uncovered listed" has "$summary" '- `pkg/c.py::k`'
 check "reasons grouped" has "$summary" "- 2: run the changed code"
 check "tests folded" has "$summary" "<details><summary>The tests</summary>"
-check "time-saved output" test "$(time_saved)" = 2520
 check "comment: marker first" test "$(head -1 <<<"$comment")" = "$COMMENT_MARKER"
-check "comment: headline" has "$comment" "**Auryn test impact:** 186 / 1,240 tests selected · ~42 min saved"
+check "comment: headline" test "$(sed -n 2p <<<"$comment")" = "**Auryn test impact:** 186 / 1,240 tests selected"
 check "comment: confidence line" has "$comment" "2 changed functions run by no known test."
 check "comment: link" has "$comment" "[Details →]($run_url)"
 check "comment: no test list" hasnt "$comment" "t/a.py::test_1"
@@ -47,15 +46,13 @@ sel='{"tests": {"t/a.py::test_1": ["covers pkg/a.py::f"]}, "run_all": [], "uncov
 selected=1 total=300
 summary=$(render_summary); comment=$(render_comment)
 check "covered: stated plainly" has "$summary" "every changed function is run by a known test, and those tests are selected."
-check "partly timed: said so" has "$summary" "200 of 300 tests have a time"
 check "covered: no confidence line in the comment" test "$(grep -c . <<<"$comment")" -eq 3
 
 # An older Auryn: no time field
 sel='{"tests": {"t/a.py::test_1": ["covers pkg/a.py::f"]}, "run_all": [], "uncovered": [], "known_tests": 300}'
 summary=$(render_summary); comment=$(render_comment)
-check "no time: said so" has "$summary" "Time saved: no test timings recorded yet."
+check "no time: nothing about time" hasnt "$summary" "time"
 check "no time: no time in the comment" hasnt "$comment" "saved"
-check "no time: empty output" test -z "$(time_saved)"
 
 # The whole suite
 sel='{"tests": {}, "run_all": ["pom.xml"], "uncovered": [], "changed": [], "known_tests": 1240,
@@ -64,10 +61,8 @@ all=true why="pom.xml changed" selected=1240 total=1240
 summary=$(render_summary); comment=$(render_comment)
 check "whole suite: headline" has "$summary" "**1,240 / 1,240 tests selected (whole suite: \`pom.xml changed\`)**"
 check "whole suite: no time saved" hasnt "$comment" "saved"
-check "whole suite: zero saved" test "$(time_saved)" = 0
 sel='{"tests": {}, "run_all": ["pom.xml"], "uncovered": [], "known_tests": 1240}'  # no timings
-check "whole suite, untimed: zero saved" test "$(time_saved)" = 0
-check "whole suite, untimed: says no timings" has "$(render_summary)" "no test timings recorded yet"
+check "whole suite, untimed: nothing about time" hasnt "$(render_summary)" "time"
 # a changed file's name is the PR's: in the comment it is a code span, never Markdown
 why='[x](https://example.com) `b` changed'
 comment=$(render_comment)
@@ -81,7 +76,6 @@ summary=$(render_summary); comment=$(render_comment)
 check "no coverage: headline" has "$summary" "**All tests selected (whole suite: \`no coverage recorded yet\`)**"
 check "no coverage: detail" has "$summary" "A push to main builds it."
 check "no coverage: comment" has "$comment" "All tests selected (whole suite: \`no coverage recorded yet\`)"
-check "no coverage: zero saved" test "$(time_saved)" = 0
 
 # A graph whose coverage knows no test yet, and nothing selected: not the whole suite
 sel='{"tests": {}, "run_all": [], "uncovered": [], "changed": [], "known_tests": 0}'
@@ -90,7 +84,6 @@ summary=$(render_summary)
 check "zero known: not the whole suite" hasnt "$summary" "whole suite"
 check "zero known: said so" has "$summary" "**0 tests selected (no test coverage recorded yet)**"
 
-check "human_secs" test "$(human_secs 0)|$(human_secs 45)|$(human_secs 3600)|$(human_secs 3930)" = "under 1 s|~45 s|~1 h|~1 h 6 min"
 check "commas" test "$(commas 7)|$(commas 1240)|$(commas 1234567)" = "7|1,240|1,234,567"
 
 # The sticky comment against a fake GitHub API

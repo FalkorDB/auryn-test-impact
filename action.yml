@@ -46,7 +46,7 @@ inputs:
       Empty = the ones for the file types in the repository. Only the code tests run matters.
     default: ""
   comment:
-    description: "\"true\": on a pull request, keep one short comment with the numbers (tests selected, time saved, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it."
+    description: "\"true\": on a pull request, keep one short comment with the numbers (tests selected, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it."
     default: "false"
   auryn-wheels:
     description: Development only. A folder of Auryn wheels to install instead of PyPI.
@@ -73,9 +73,6 @@ outputs:
   summary:
     description: 'On a pull request, one line: "100/300 tests selected (66% not run)", or "300/300 tests selected (whole suite: why)".'
     value: ${{ steps.run.outputs.summary }}
-  time-saved:
-    description: On a pull request, the estimated seconds saved (the time the tests not selected took when last recorded); 0 when the whole suite runs, empty when no test has a recorded time.
-    value: ${{ steps.run.outputs.time-saved }}
 runs:
   using: composite
   steps:

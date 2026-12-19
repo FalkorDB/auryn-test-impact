@@ -178,9 +178,8 @@ case "$EVENT:$EVENT_ACTION" in
   pull_request:*)
     out graph "$pr_graph"
     run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-    report() {  # the step summary (in full), the time-saved output, and the PR comment if asked for
+    report() {  # the step summary (in full), and the PR comment if asked for
       render_summary >> "$GITHUB_STEP_SUMMARY"
-      out time-saved "$(time_saved)"
       if [ "${COMMENT:-false}" = true ]; then post_comment "$(render_comment)"; fi
     }
     everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
