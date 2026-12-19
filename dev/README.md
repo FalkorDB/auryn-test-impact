@@ -41,6 +41,8 @@ no-access paths against a fake GitHub API. No Docker, network or Auryn needed; `
 what it renders.
 `dev/install-test.sh` checks that the install ignores the checkout's own uv configuration (a pull
 request's `uv.toml` or `[tool.uv]` can't change where Auryn is installed from).
+`dev/fetch-test.sh` checks that a failed `git fetch` of a needed commit is retried (three tries)
+before the run gives up.
 
 ## Limits of act
 
