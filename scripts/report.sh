@@ -21,26 +21,6 @@ commas() {  # 1240 -> 1,240
   echo "$n$out"
 }
 
-human_secs() {  # whole seconds -> "~35 s", "~42 min", "~1 h 5 min" (an estimate)
-  local s=$1
-  if [ "$s" -lt 1 ]; then echo "under 1 s"
-  elif [ "$s" -lt 60 ]; then echo "~$s s"
-  elif [ "$s" -lt 3600 ]; then echo "~$(( (s + 30) / 60 )) min"
-  else
-    local m=$(( (s + 30) / 60 ))
-    if [ $(( m % 60 )) -eq 0 ]; then echo "~$(( m / 60 )) h"; else echo "~$(( m / 60 )) h $(( m % 60 )) min"; fi
-  fi
-}
-
-# The estimated seconds saved: the timed tests not run. Empty when no
-# test has a time (or this Auryn, older than FalkorDB/Auryn#1093, reports none); 0 when the whole suite runs.
-time_saved() {
-  if $all; then echo 0; return 0; fi  # the whole suite: nothing saved, timed or not
-  [ -n "$sel" ] || return 0
-  jq -r --argjson all "$all" 'if (.time // null) == null then empty
-    elif $all then 0 else ((.time.all_s - .time.selected_s) | if . < 0 then 0 else . end | floor) end' <<<"$sel"
-}
-
 headline() {  # "186 / 1,240 tests selected (85% not run)", or "(whole suite: why)"; $1 = short: no percentage
   if $all && { [ -z "$total" ] || [ "$total" = 0 ]; }; then  # no coverage: no count of the tests
     echo "All tests selected (whole suite: $(md_code "$why"))"
@@ -58,7 +38,7 @@ headline() {  # "186 / 1,240 tests selected (85% not run)", or "(whole suite: wh
 uncovered_count() { [ -n "$sel" ] && jq '(.uncovered // []) | length' <<<"$sel" || echo 0; }
 
 render_summary() {
-  local saved n
+  local n
   echo "### Auryn test impact"
   echo
   echo "**$(headline)**"
@@ -66,15 +46,6 @@ render_summary() {
   if [ -z "$sel" ]; then
     [ -z "${detail:-}" ] || echo "$detail"
     return 0
-  fi
-  saved=$(time_saved)
-  if ! jq -e '(.time // null) != null' <<<"$sel" >/dev/null; then  # whole suite or not: say why no estimate
-    echo "- Time saved: no test timings recorded yet."
-  elif ! $all; then
-    echo "- Estimated time saved: $(human_secs "$saved")$(jq -r '.time as $t
-        | " (the unselected tests'"'"' time at the last recording"
-          + (if $t.timed_tests < (.known_tests // 0) then "; \($t.timed_tests) of \(.known_tests) tests have a time" else "" end)
-          + ")"' <<<"$sel")."
   fi
   n=$(uncovered_count)
   if [ "$n" -gt 0 ]; then
@@ -112,11 +83,9 @@ render_summary() {
 # The sticky comment: a few lines, the numbers only. Its last line (the link) changes every run;
 # post_comment leaves the comment alone when the rest is unchanged.
 render_comment() {
-  local head saved n
+  local head n
   head=$(headline short)
   [ ${#head} -le 300 ] || head="${head:0:296}...\`"   # a long list of changed build files (the span closed)
-  saved=$(time_saved)
-  if [ -n "$saved" ] && ! $all && [ "$saved" -gt 0 ]; then head="$head · $(human_secs "$saved") saved"; fi
   echo "$COMMENT_MARKER"
   echo "**Auryn test impact:** $head"
   n=$(uncovered_count)
