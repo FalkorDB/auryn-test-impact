@@ -1,5 +1,8 @@
 name: Auryn test impact
 description: Pick the tests a pull request affects, from a code graph kept in the GitHub Actions cache (or a FalkorDB server).
+branding:
+  icon: filter
+  color: purple
 inputs:
   falkordb-host:
     description: A FalkorDB server to keep the graphs on. Empty (the default) = an embedded FalkorDB, its graph kept in the GitHub Actions cache.
