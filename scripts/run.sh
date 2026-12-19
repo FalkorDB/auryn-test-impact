@@ -66,7 +66,17 @@ exists() { auryn graph info "$1" >/dev/null 2>&1; }
 # clone partial, git fetches a missing object on the spot, with no --depth -- the commit's whole
 # history (12 s on Backstage) -- where fetch() below takes only it (~2 s).
 have() { GIT_NO_LAZY_FETCH=1 git cat-file -e "$1^{commit}" 2>/dev/null; }
-fetch() { have "$1" || git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/dev/null || have "$1"; }
+# Three tries: a brief network failure would otherwise cost the PR its selection (the whole suite runs).
+fetch() {
+  local try
+  for try in 1 2 3; do
+    have "$1" && return 0
+    git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/dev/null
+    have "$1" && return 0  # a fetch can fail after it got the commit
+    [ "$try" = 3 ] || sleep "${FETCH_RETRY_SECS:-5}"
+  done
+  return 1
+}
 synced() {  # the commit graph $1 was last updated to (empty if none)
   auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .commit // empty' | head -1 || true
 }
