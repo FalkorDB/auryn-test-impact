@@ -71,7 +71,8 @@ fetch() {
   local try
   for try in 1 2 3; do
     have "$1" && return 0
-    git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/dev/null && have "$1" && return 0
+    git fetch -q --depth=1 --filter=blob:none origin "$1" 2>/dev/null
+    have "$1" && return 0  # a fetch can fail after it got the commit
     [ "$try" = 3 ] || sleep "${FETCH_RETRY_SECS:-5}"
   done
   return 1
