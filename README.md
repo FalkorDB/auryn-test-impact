@@ -41,6 +41,7 @@ on:
     branches: [main]                      # your default branch
   schedule:
     - cron: "0 3 * * *"                   # nightly: the whole suite, all coverage recorded again
+  workflow_dispatch:                      # by hand: the same as the nightly run
   pull_request:
     types: [opened, synchronize, reopened, closed]   # "closed" deletes the PR's cache entries
 
@@ -92,7 +93,7 @@ jobs:
 | Part | Why |
 |---|---|
 | `push` to the default branch | Updates the graph and records the coverage of the tests the push affects. |
-| `schedule` (nightly) | Records every test's coverage again, and is your regular full-suite run. |
+| `schedule` (nightly), `workflow_dispatch` | Records every test's coverage again, and is your regular full-suite run. Run it by hand from the Actions tab. |
 | `pull_request` | Selects the tests. `closed` only cleans up the pull request's cache entries. |
 | `actions: write` | Lets the action delete the graph's older cache entries. Without it they expire on their own. |
 | `continue-on-error` on pull requests | If the action fails, the next step runs the whole suite instead of failing the PR. |
@@ -366,7 +367,7 @@ jobs:
       actions: write
       pull-requests: write                # for comment: true; this job only
     outputs:
-      tests: ${{ steps.auryn.outputs.tests }}
+      tests: ${{ steps.list.outputs.tests }}
       run-all: ${{ steps.auryn.outputs.run-all || 'true' }}   # no output (a failure): run all
     steps:
       - uses: actions/checkout@v4
@@ -375,10 +376,15 @@ jobs:
         continue-on-error: true
         with:
           comment: true
+      - id: list                          # the ids as a JSON list: an id may hold spaces
+        env:
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
+        run: echo "tests=$(jq -Rsc 'split("\n") | map(select(length > 0))' < "${TESTS_FILE:-/dev/null}")" >> "$GITHUB_OUTPUT"
 
   test:
     needs: select
-    if: ${{ !cancelled() }}
+    # the selection's pull requests only; a failed selection runs the whole suite
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' }}
     strategy:
       matrix:
         python: ["3.11", "3.12", "3.13"]
@@ -391,14 +397,16 @@ jobs:
           ALL: ${{ needs.select.result != 'success' || needs.select.outputs.run-all == 'true' }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -n "$TESTS" ]; then pytest $TESTS
+          elif [ "$(jq length <<< "${TESTS:-[]}")" -gt 0 ]; then
+            jq -r '.[]' <<< "$TESTS" | xargs -r -d '\n' pytest
           else echo "No tests affected."; fi
 ```
 
 The `select` job above only handles pull requests. Keep the push and nightly runs (which record
 coverage) in a job like the one in the [quick start](#1-add-the-workflow), on the default branch.
-`tests` is space-separated; a very long list may not fit in a job output, so for large suites read
-`tests-file` in the same job instead.
+The `list` step passes the ids as a JSON list, so an id with spaces stays one argument. A job's
+outputs are limited to 1 MB in all; for a suite whose selection could be larger, run the tests in
+the job that selects them, from `tests-file`.
 
 A pull request from a fork gets a read-only token: the action notes that it couldn't comment and
 carries on.
