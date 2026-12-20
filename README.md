@@ -1,87 +1,38 @@
-# auryn-test-impact
+# Auryn test impact
 
-Run only the tests a pull request needs.
+**Run only the tests a pull request needs.**
 
-This GitHub Action keeps a code graph of your repository, built by [Auryn](https://github.com/FalkorDB/Auryn),
-with the coverage of every test attached to it. On each pull request it reads the diff, finds the
-code that changed, and outputs the tests that run that code. Your workflow runs those tests and
-skips the rest. The graph lives in your repository's Actions cache: there is no server to set up.
+Most changes touch a small part of the code, yet CI runs every test on every pull request. This
+GitHub Action finds the tests that actually run the code a pull request changed, and gives your
+workflow that list. Your workflow runs those tests and skips the rest.
 
-## What it saves
+- **On pushes to your default branch,** it records which code each test runs (its coverage) and keeps
+  it in a code graph built by [Auryn](https://github.com/FalkorDB/Auryn).
+- **On each pull request,** it reads the diff, finds the changed functions in the graph, and outputs
+  the tests that run them.
+- **When it isn't sure, it runs everything.** Build-file changes, a missing graph, an action
+  failure: each falls back to the whole suite (see [Safety](#safety)).
 
-We replayed 47 real code commits from three open-source projects. Each commit ran its full test suite,
-then only the tests Auryn selected. These are the averages per commit:
+The graph is stored in your repository's Actions cache. There's no server or account to set up.
 
-| Project | Suite | Full run | Auryn's step | Selected tests | Time saved |
-|---|---|---|---|---|---|
-| [networkx](https://github.com/networkx/networkx) (Python) | 5,045 tests | 5 min | 1.5 s | 1.4 min | **71%** |
-| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 2,815 tests | 25 min | 9 s | 19 min | **27%** |
-| [Prometheus](https://github.com/prometheus/prometheus) (Go) | 2,236 tests | 29 min | 6 s | 8 min | **73%** |
+**Contents:** [Quick start](#quick-start) · [What it saves](#what-it-saves) · [Safety](#safety) ·
+[How it works](#how-it-works) · [What's supported](#whats-supported) · [Recipes](#recipes) ·
+[Inputs and outputs](#inputs-and-outputs) · [Custom runners](#custom-runners) ·
+[Your own FalkorDB](#using-your-own-falkordb) · [Troubleshooting](#troubleshooting)
 
-- **Auryn's step** updates the graph and picks the tests, measured with the current version.
-  Installing Auryn adds a few seconds (with uv; 5–7 s measured here).
-- **0 tests missed:** every test that needed to run was selected.
-- **On a single commit the gap can be much larger.** On 3 of FalkorDB's 12 commits, 7 to 17 tests
-  ran (about 2.5 min) instead of the 24 min full run. On a Prometheus text-parser fix, 15 of 2,242
-  tests ran in under a second.
-- **The averages are conservative.** FalkorDB's includes 7–8 tests that always fail on our machine;
-  a failed test re-runs on every change (see [Safety](#safety)), about 1.5 min each time. Without
-  them it saves 31%. networkx's was scored against coverage recorded before the action learned
-  which code runs at import, so 283 functions count as code every test depends on, and a change to
-  any of them runs the whole suite. We haven't yet re-measured it on coverage the action records.
-- **A commit that changes a dependency file runs everything,** as described under [Safety](#safety).
-  Prometheus's 3 dependency bumps and networkx's 3 `pyproject.toml` changes did; their rows leave
-  them out, as they leave out commits that changed only docs or CI.
+## Quick start
 
-## Safety
+**You need:**
 
-A skipped test that should have run is a bug that reaches your main branch, so when the action
-isn't sure, it runs more:
-
-- **Coverage is recorded, not guessed.** The action runs the tests and records the exact lines
-  each one executes, including the code its test file runs as it's imported: on every push to the
-  default branch, the tests that push affects; nightly, all of them. A test is skipped only when
-  none of its lines changed. Code every test depends on (what runs when your package is imported)
-  runs the whole suite when it changes.
-- **A new or changed test always runs.**
-- **A test that failed last time runs again,** until it passes. That includes a test that fails
-  only in your CI environment (a missing tool, running as root): fix or skip it there, or it runs
-  on every pull request.
-- **The whole suite runs** when the change could affect any test:
-  - a build or dependency file changed (`pyproject.toml`, `go.mod`, `Cargo.toml`, a lock file, a `Makefile`…);
-  - a git submodule moved to another commit;
-  - any other file at the top of the repository changed, other than documentation, licences and
-    lint settings.
-
-  - the change affects 90% of the tests or more (`run-all-above`): little is left to save.
-
-  In that case the action sets `run-all` to `true` and leaves the list empty. Your workflow runs
-  its usual command (`pytest`, `go test ./...`, `cargo test`); it doesn't get a list of every test.
-- **A config or data file in a subfolder** runs every test under that folder.
-- **No graph to read** (the first pull request before any push, or a cache entry that expired)
-  runs the whole suite. The next push to the default branch builds the graph again.
-- **If the action itself fails,** the workflow in [step 1](#1-add-the-workflow) runs the whole suite.
-
-The nightly run in [step 1](#1-add-the-workflow) is also your full-suite run. It catches what
-coverage can't see, such as a test that depends on timing or on another test's leftovers.
-
-## What's supported
-
-| | |
-|---|---|
-| Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), **JUnit** on **Maven** or **Gradle** (needs a JDK), **Jest** and **Vitest** (a test is a test file; Vitest needs a coverage provider such as `@vitest/coverage-v8`), plus any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
-| Events | `push` to the default branch; `pull_request` when opened, synchronized, reopened or closed |
-| Runners | Linux runners, GitHub-hosted or self-hosted (x86_64 or arm64, glibc 2.34+: Ubuntu 22.04 and later) |
-| Graph storage | The repository's Actions cache, or [your own FalkorDB](#using-your-own-falkordb) |
-
-## Set it up
-
-This takes a few minutes. The example uses a Python project with pytest; [step 1](#1-add-the-workflow)
-shows the change for Go and Rust.
+- tests that already run in GitHub Actions, with a [supported runner](#whats-supported) (pytest,
+  go test, cargo test, JUnit on Maven or Gradle, Jest, Vitest) or [your own](#custom-runners);
+- Linux runners (GitHub-hosted `ubuntu-latest` works);
+- about 10 minutes.
 
 ### 1. Add the workflow
 
-Create `.github/workflows/tests.yml`:
+Create `.github/workflows/tests.yml`. This example is for Python with pytest; for other languages,
+change the two marked steps as shown [below](#other-languages).
 
 ```yaml
 name: tests
@@ -89,27 +40,28 @@ on:
   push:
     branches: [main]                      # your default branch
   schedule:
-    - cron: "0 3 * * *"                   # nightly: the whole suite, every test's coverage recorded again
+    - cron: "0 3 * * *"                   # nightly: the whole suite, all coverage recorded again
   pull_request:
-    types: [opened, synchronize, reopened, closed]   # "closed" clears the PR's cache entries
+    types: [opened, synchronize, reopened, closed]   # "closed" deletes the PR's cache entries
 
 permissions:
   contents: read
-  actions: write                          # to replace the graph's cache entry, not pile them up
+  actions: write                          # lets it replace its cache entry instead of adding more
 
 concurrency:                              # one run per PR at a time
   group: tests-${{ github.event.pull_request.number || github.ref }}
-  # a new push replaces a PR's run; on the default branch runs queue, so a push never cancels
-  # the update that saves the graph
+  # a new push to a PR cancels its older run; on the default branch runs queue instead,
+  # so a push never cancels the run that saves the graph
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60   # a bound for the first full coverage run; set it from your suite's time
+    timeout-minutes: 60                   # the first run records every test; size this to your suite
     steps:
       - uses: actions/checkout@v4
 
+      # ① Set up your project, as your current workflow does
       - uses: actions/setup-python@v5
         if: github.event.action != 'closed'
         with:
@@ -119,10 +71,11 @@ jobs:
 
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
-        # On a pull request a failure falls back to the whole suite (next step); on the default
-        # branch it fails the job, so a graph that stopped updating doesn't go unnoticed.
+        # On a pull request, a failure here falls back to the whole suite (next step).
+        # On the default branch it fails the job, so a graph that stopped updating gets noticed.
         continue-on-error: ${{ github.event_name == 'pull_request' }}
 
+      # ② Run the selected tests
       - name: Run the selected tests
         if: github.event_name == 'pull_request' && github.event.action != 'closed'
         env:
@@ -130,14 +83,55 @@ jobs:
           ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all == 'true' }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" pytest   # one id per line: ids can hold spaces
+          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" pytest
           else echo "No tests affected."; fi
 ```
 
-The plain checkout is enough: Auryn reads it in place, and fetches the commits it compares against
-(the graph's last commit and, on a pull request, its base) without their history. The setup steps
-install what your tests need, as your current workflow already does. For Go, Rust and Java, the setup
-and the last step change:
+**What each part is for:**
+
+| Part | Why |
+|---|---|
+| `push` to the default branch | Updates the graph and records the coverage of the tests the push affects. |
+| `schedule` (nightly) | Records every test's coverage again, and is your regular full-suite run. |
+| `pull_request` | Selects the tests. `closed` only cleans up the pull request's cache entries. |
+| `actions: write` | Lets the action delete the graph's older cache entries. Without it they expire on their own. |
+| `continue-on-error` on pull requests | If the action fails, the next step runs the whole suite instead of failing the PR. |
+| The last step | Runs the whole suite (`run-all`), the listed tests, or nothing when no test runs the changed code. |
+
+You don't need a deep checkout: Auryn fetches the few commits it compares against.
+
+### 2. Merge it to your default branch
+
+The first push builds the graph and records the coverage of every test. That run is slower than your
+normal suite, because each test's coverage is recorded separately (pytest uses every core when
+`pytest-xdist` is installed: networkx takes about 2½ minutes on a 4-core runner). It happens once.
+Later pushes update only what changed, and re-run only the tests a push affects.
+
+Until that first run finishes, pull requests run the whole suite.
+
+### 3. Open a pull request
+
+The **Run the selected tests** step now runs only the affected tests. The run's summary page holds
+the report, and a notice on the pull request's checks gives the headline:
+
+```
+14 / 312 tests selected (95% not run)
+- Coverage: every changed function is run by a known test, and those tests are selected.
+Why these tests:
+- 14: run the changed code
+▸ The tests
+```
+
+- **Coverage** is a statement, not a score: either every changed function is run by a known test, or
+  the report lists the changed functions that no test runs.
+- **The tests** are listed, folded, with the reason each was picked.
+
+Want the numbers as a comment on the pull request? See [Comment on the pull request](#comment-on-the-pull-request).
+
+### Other languages
+
+Change step ① (setup) and step ② (run) of the workflow above. Test ids differ per runner, so the
+run step turns them into that runner's arguments.
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
 
@@ -176,13 +170,39 @@ and the last step change:
             sed 's/.*:://' "$TESTS_FILE" | sort -u | xargs -r cargo test --workspace --
           else echo "No tests affected."; fi
 ```
+
 cargo matches test names as substrings, so a test elsewhere with the same name also runs.
+</details>
+
+<details><summary><b>JavaScript / TypeScript (Jest or Vitest)</b>: test ids are test files, <code>src/foo.test.ts</code></summary>
+
+A test is a whole test **file**. Install your dependencies first: the action uses the project's own
+`jest` or `vitest` from `node_modules/.bin`. Vitest needs a coverage provider, such as
+`@vitest/coverage-v8`.
+
+```yaml
+      - uses: actions/setup-node@v4
+        if: github.event.action != 'closed'
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: github.event.action != 'closed'
+```
+
+```yaml
+        run: |
+          if [ "$ALL" = true ]; then npx jest                 # or: npx vitest run
+          elif [ -s "$TESTS_FILE" ]; then
+            xargs -r -d '\n' -a "$TESTS_FILE" npx jest --runTestsByPath   # or: npx vitest run
+          else echo "No tests affected."; fi
+```
 </details>
 
 <details><summary><b>Java (Maven or Gradle)</b>: test ids are <code>path/FooTest.java::FooTest::method</code></summary>
 
-JUnit 5 tests (any JUnit Platform engine; JUnit 4 through `junit-vintage-engine`). Auryn adds
-JaCoCo's agent and its own to the test JVMs while it records; your build needs no change.
+JUnit 5 tests (any JUnit Platform engine; JUnit 4 through `junit-vintage-engine`). While it records,
+Auryn adds JaCoCo's agent and its own to the test JVMs; your build needs no change.
 
 ```yaml
       - uses: actions/setup-java@v4
@@ -193,8 +213,8 @@ JaCoCo's agent and its own to the test JVMs while it records; your build needs n
           cache: maven            # or gradle
 ```
 
-The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--tests` filters (Gradle).
-The package comes from each test file's `package` line:
+The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--tests` filters
+(Gradle). The package comes from each test file's `package` line:
 
 ```yaml
         run: |
@@ -224,36 +244,99 @@ The package comes from each test file's `package` line:
 ```
 </details>
 
-### 2. Merge it to the default branch
+Another runner, or another language? See [Custom runners](#custom-runners).
 
-The first push to the default branch builds the graph and records every test's coverage. That run
-is slower than your normal suite, because it records each test's coverage apart, and so is the
-nightly one. With `pytest-xdist` installed it runs on every core: networkx takes about 2½ minutes
-on a 4-core runner, instead of 11 on one. Each later push updates only what changed and runs only the tests it affects.
+## What it saves
 
-Until this has run once, pull requests run the whole suite.
+We replayed 47 real code commits from three open-source projects. Each commit ran its full test
+suite, then only the tests Auryn selected. Averages per commit:
 
-### 3. Open a pull request
+| Project | Suite | Full run | Auryn's step | Selected tests | Time saved |
+|---|---|---|---|---|---|
+| [networkx](https://github.com/networkx/networkx) (Python) | 5,045 tests | 5 min | 1.5 s | 1.4 min | **71%** |
+| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | 2,815 tests | 25 min | 9 s | 19 min | **27%** |
+| [Prometheus](https://github.com/prometheus/prometheus) (Go) | 2,236 tests | 29 min | 6 s | 8 min | **73%** |
 
-The **Run the selected tests** step runs only the affected tests. The job's summary page holds
-the report, and a notice on the pull request's checks gives its headline:
+- **0 tests missed:** every test that needed to run was selected.
+- **Single commits often save far more.** On 3 of FalkorDB's 12 commits, 7 to 17 tests ran (about
+  2.5 min) instead of the 24 min full run. A Prometheus text-parser fix ran 15 of 2,242 tests in
+  under a second.
 
-```
-14 / 312 tests selected (95% not run)
-- Coverage: every changed function is run by a known test, and those tests are selected.
-Why these tests:
-- 14: run the changed code
-▸ The tests
-```
+<details><summary>How these were measured</summary>
 
-- **Coverage** is stated, not scored: either every changed function is run by a known test, or the
-  report lists the changed functions no test runs.
-- The list itself is folded under **The tests**, with the reason each one was picked.
+- **Auryn's step** is updating the graph and picking the tests, with the current version.
+  Installing Auryn adds a few seconds (5–7 s measured here, with uv).
+- **The averages are conservative.** FalkorDB's includes 7–8 tests that always fail on our machine.
+  A failed test runs on every change (see [Safety](#safety)), about 1.5 min each time; without
+  them it saves 31%. networkx was scored against coverage recorded before the action learned
+  which code runs at import, so 283 functions count as code every test depends on, and a change to
+  any of them runs the whole suite. It hasn't yet been re-measured on coverage the action records.
+- **Commits that change a dependency file run everything** (see [Safety](#safety)). Prometheus's
+  3 dependency bumps and networkx's 3 `pyproject.toml` changes did. The rows leave them out, as
+  they leave out commits that changed only docs or CI.
+</details>
 
-#### A comment on the pull request (optional)
+## Safety
 
-With `comment: true`, the action keeps one short comment on the pull request, edited in place on
-each push (left alone when the numbers haven't changed):
+A test that should have run but was skipped is a bug that can reach your main branch. So when the
+action isn't sure, it runs more:
+
+- **Coverage is recorded, not guessed.** The action runs your tests and records the exact lines
+  each one executes, including the code a test file runs as it's imported. A test is skipped only
+  when none of its lines changed.
+- **A new or changed test always runs.**
+- **A test that failed last time runs again,** on every pull request, until it passes. That
+  includes a test that fails only in your CI environment (a missing tool, running as root): fix or
+  skip it there, or it keeps running.
+- **A config or data file in a subfolder** runs every test under that folder.
+- **The whole suite runs** (`run-all` is `true`) when:
+  - a build or dependency file changed (`pyproject.toml`, `go.mod`, `Cargo.toml`, a lock file, a
+    `Makefile`…);
+  - a git submodule moved to another commit;
+  - any other file at the top of the repository changed, other than documentation, licences and
+    lint settings;
+  - code that every test depends on changed (what runs when your package is imported);
+  - the change affects 90% of the tests or more (`run-all-above`): little is left to save;
+  - there's no graph yet (before the first push run finishes), or its cache entry expired;
+  - the action itself failed (the workflow above handles that).
+
+  The action then leaves the list empty, and your workflow runs its usual command (`pytest`,
+  `go test ./...`); it doesn't get a list of every test.
+
+**Keep a full-suite run.** Coverage can't see everything, such as a test that depends on timing or on
+another test's leftovers. The nightly run in the workflow above runs the whole suite and catches
+those.
+
+## How it works
+
+- **Default branch:** each push updates the graph to the new commit, reading only the files that
+  changed, and re-runs the tests the push affects to record their coverage. Every other test's
+  coverage still holds, because nothing it runs changed. The nightly run (or a manual
+  `workflow_dispatch`) records every test again.
+- **Pull requests:** each run starts from the default branch's newest graph and brings it up to the
+  pull request's latest commit (seconds). Tests are selected from the diff between the pull request
+  and the commit it branched from. A pull request never saves a graph of its own, so it always sees
+  the default branch's latest coverage.
+- **Selection:** a test runs when lines it executed changed. A change that touches only comments,
+  blank lines or docstrings can't change any test's result, so it selects nothing.
+- **The cache:** one entry for the default branch, a few MB (FalkorDB's graph is 17 MB). Each push
+  replaces it. GitHub drops entries unused for 7 days.
+
+## What's supported
+
+| | |
+|---|---|
+| Test runners | **pytest** (with `pytest-cov`), **go test**, **cargo test** (with `llvm-tools-preview`), **JUnit** on **Maven** or **Gradle** (needs a JDK), **Jest** and **Vitest** (a test is a test file; Vitest needs a coverage provider such as `@vitest/coverage-v8`), and any other runner that can run one test at a time and write LCOV, Cobertura or Go coverage ([custom runners](#custom-runners)) |
+| Events | `push` to the default branch; `schedule` and `workflow_dispatch` (record every test); `pull_request` (opened, synchronize, reopened, closed) |
+| Runners | Linux, GitHub-hosted or self-hosted (x86_64 or arm64, glibc 2.34+: Ubuntu 22.04 and later) |
+| Graph storage | The repository's Actions cache, or [your own FalkorDB](#using-your-own-falkordb) |
+
+## Recipes
+
+### Comment on the pull request
+
+With `comment: true`, the action keeps one short comment on the pull request. It's edited in place
+on each push (and left alone when the numbers haven't changed):
 
 > **Auryn test impact:** 186 / 1,240 tests selected
 >
@@ -261,112 +344,132 @@ each push (left alone when the numbers haven't changed):
 >
 > [Details →](#) *(the run's summary page)*
 
-The middle line shows only when some changed code has no test. The comment needs
-`pull-requests: write`. Grant it only to a job that runs this action and none of the pull
-request's code: a job that builds or runs that code would hand the token to it. Selecting tests
-runs no pull request code (Auryn parses it), so on pull requests one job can select and comment,
-and pass `tests` and `run-all` to the job that runs them:
+The middle line shows only when some changed code has no test.
+
+The comment needs `pull-requests: write`. Grant it only to a job that doesn't build or run the pull
+request's code, since that code could use the token. Selecting tests runs none of it (Auryn only
+parses it), so the usual setup is a small job that selects and comments, and passes its outputs to
+the jobs that run the tests:
+
+### Several test jobs
+
+When your tests run in several jobs (a build matrix, sanitizers, platforms), select once and let
+each job read the outputs:
 
 ```yaml
 jobs:
   select:                                 # runs none of the pull request's code
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: write
-      pull-requests: write                # this job only
+      pull-requests: write                # for comment: true; this job only
     outputs:
       tests: ${{ steps.auryn.outputs.tests }}
-      run-all: ${{ steps.auryn.outputs.run-all }}
+      run-all: ${{ steps.auryn.outputs.run-all || 'true' }}   # no output (a failure): run all
     steps:
       - uses: actions/checkout@v4
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
+        continue-on-error: true
         with:
           comment: true
+
+  test:
+    needs: select
+    if: ${{ !cancelled() }}
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # ... set up the project for ${{ matrix.python }} ...
+      - env:
+          TESTS: ${{ needs.select.outputs.tests }}
+          ALL: ${{ needs.select.result != 'success' || needs.select.outputs.run-all == 'true' }}
+        run: |
+          if [ "$ALL" = true ]; then pytest
+          elif [ -n "$TESTS" ]; then pytest $TESTS
+          else echo "No tests affected."; fi
 ```
 
-A pull request from a fork gets a read-only token: the job then notes that it couldn't comment
-and carries on.
+The `select` job above only handles pull requests. Keep the push and nightly runs (which record
+coverage) in a job like the one in the [quick start](#1-add-the-workflow), on the default branch.
+`tests` is space-separated; a very long list may not fit in a job output, so for large suites read
+`tests-file` in the same job instead.
 
-## How it works
+A pull request from a fork gets a read-only token: the action notes that it couldn't comment and
+carries on.
 
-- **Default branch:** every push updates the graph to the new commit, reading only the files that
-  changed, and runs again the tests the push affects, to record their coverage. Every other test's
-  coverage still holds: nothing it runs changed. The nightly run records every test again.
-- **Pull requests:** every run starts from the default branch's newest graph, with the coverage
-  recorded there so far, and moves it to the PR's latest commit (a delta sync: seconds). A pull
-  request saves no graph of its own, so a later recording on the default branch is never hidden
-  from it. Tests are selected from the diff between the PR and the commit it branched off.
-- **The cache:** one entry for the default branch (a few MB; FalkorDB's graph is 17 MB). Each push
-  replaces it. GitHub drops entries unused for 7 days.
-- **Selection:** a test runs when the lines it executed changed. A change that touches only
-  comments, blank lines or docstrings can't change any test's outcome, so it runs nothing.
+### Turn it off without editing the workflow
+
+Gate the action on a repository variable. When the step is skipped, the run step above runs the
+whole suite:
+
+```yaml
+      - id: auryn
+        if: vars.TEST_IMPACT != 'off'          # Settings → Variables: TEST_IMPACT=off disables it
+        uses: FalkorDB/auryn-test-impact@v1
+```
+
+### Pin a version
+
+`@v1` follows the latest 1.x release. To pin an exact release, use its commit SHA, and let
+Dependabot keep it up to date:
+
+```yaml
+        uses: FalkorDB/auryn-test-impact@ff6f8d1b5afb2afb31495ace2a9c9f3cf30a960e  # v1.5.2
+```
+
+`auryn-version` pins the Auryn release the action installs.
 
 ## Inputs and outputs
 
-| Input | Default | |
+All inputs are optional.
+
+| Input | Default | What it does |
 |---|---|---|
-| `graph` | `owner/repo` | The graph's name (and its cache key's) |
-| `falkordb-host` | | [Your own FalkorDB](#using-your-own-falkordb) instead of the cache |
-| `falkordb-port`, `falkordb-username`, `falkordb-password`, `falkordb-ssl` | `6379`, , , `false` | Its connection |
-| `pr-graph-ttl` | `7d` | Own FalkorDB only: delete a PR's graph after this long without a run |
+| `comment` | `false` | `true`: keep one short comment on the pull request with the numbers and a link to the report. Needs `pull-requests: write` |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
 | `runners` | *(detected)* | Which runners record coverage, e.g. `cargo` or `pytest go` |
-| `default-branch` | the repository's | |
+| `languages` | *(detected)* | Auryn language plugins to install, space-separated (`typescript`, `python rust`). By default, the ones for the file types in the repository |
+| `graph` | `owner/repo` | The graph's name (and its cache key's) |
+| `default-branch` | the repository's | The branch whose graph pull requests start from |
 | `auryn-version` | latest | Pin an Auryn version |
-| `languages` | detected | Auryn language plugins to install, space-separated (`typescript`, `python rust`). By default, the ones for the file types in the repository |
-| `comment` | `false` | `true`: keep one short comment on the pull request with the numbers and a link to the report. Needs `pull-requests: write` |
+| `python` | `python3` | Python 3.12+ for Auryn itself; one is downloaded if this one is older |
+| `github-token` | `github.token` | Deletes older cache entries (needs `actions: write`) and posts the comment |
+| `falkordb-host` | | [Your own FalkorDB](#using-your-own-falkordb) instead of the cache |
+| `falkordb-port`, `falkordb-username`, `falkordb-password`, `falkordb-ssl` | `6379`, , , `false` | Its connection |
+| `pr-graph-ttl` | `7d` | Own FalkorDB only: delete a pull request's graph after this long without a run |
 
-| Output | |
+| Output | What it holds |
 |---|---|
-| `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected, or when `run-all` is `true` |
-| `tests` | The same ids, space-separated. Long lists don't fit an environment variable (128 KB); use `tests-file` |
 | `run-all` | `true` when the change needs the whole suite |
+| `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected, or when `run-all` is `true` |
+| `tests` | The same ids, space-separated. Long lists don't fit an environment variable (128 KB): use `tests-file` |
+| `summary` | One line: `100/300 tests selected (66% not run)`, or `300/300 tests selected (whole suite: pom.xml changed)`. Also shown as the run's notice |
+| `selected`, `total` | Tests to run (all of them when `run-all` is `true`) and tests the recorded coverage knows. Empty when there's no coverage yet |
 | `graph` | The graph this run used |
-| `summary` | One line for a pull request: `100/300 tests selected (66% not run)`, or `300/300 tests selected (whole suite: pom.xml changed)`. It's also the run's notice |
-| `selected`, `total` | The two numbers: tests to run (all of them when `run-all` is `true`) and tests the recorded coverage knows. Empty when there's no coverage to count from yet (`summary` then says `all tests selected (whole suite: …)`) |
-
-## Using your own FalkorDB
-
-The cache keeps the graph private to CI. To query it from elsewhere too, for example from your
-team's coding agents through Auryn's MCP server, keep it on a [FalkorDB](https://www.falkordb.com)
-instance instead: [FalkorDB Cloud](https://app.falkordb.cloud) or your own
-(`docker run -d -p 6379:6379 -v falkordb-data:/data falkordb/falkordb:latest`), reachable from
-your runners. Add the host as a repository variable and the password as a secret, and pass them:
-
-```yaml
-        with:
-          falkordb-host: ${{ vars.FALKORDB_HOST }}
-          falkordb-password: ${{ secrets.FALKORDB_PASSWORD }}
-```
-
-The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
-deleted when it closes. When a language's plugin is no longer installed, the graph keeps that language's nodes. If its
-files are gone too, or after the upgrade from v1.1 (which installed every plugin, infrastructure
-ones included), those nodes can only add tests. If you leave out with `languages:` a language
-whose files are still there, delete the graph so the next push rebuilds it: its nodes would
-stop following edits to those files. Pull requests from forks get no secrets, so they can't reach a
-password-protected instance.
 
 ## Custom runners
 
-Runners are detected from `go.mod`, `Cargo.toml` and a pytest configuration: `pytest.ini`,
-`pytest.toml`, `[tool.pytest]` or `[tool.pytest.ini_options]` in `pyproject.toml`, `[tool:pytest]` in
-`setup.cfg`, `[pytest]` in `tox.ini`, or a `conftest.py` at the top of the repository. A Python project
-with none of these (pytest running on its defaults, or a `unittest` suite pytest can run) names its
-runner in `.auryn/tests.toml`:
+Runners are detected from `go.mod`, `Cargo.toml`, a `pom.xml` or Gradle build, a `package.json`
+that uses Jest or Vitest, and a pytest configuration (`pytest.ini`, `pytest.toml`, `[tool.pytest]` or
+`[tool.pytest.ini_options]` in `pyproject.toml`, `[tool:pytest]` in `setup.cfg`, `[pytest]` in
+`tox.ini`, or a top-level `conftest.py`). A Python project with none of these (pytest on its
+defaults, or a `unittest` suite pytest can run) names its runner in `.auryn/tests.toml`:
 
 ```toml
 [[runner]]
 kind = "pytest"
 ```
 
-When no runner is found, the push to the default branch fails the job and builds no graph, so pull
-requests keep running the whole suite.
-
-To pick runners yourself, or to add one the action doesn't know, list them in `.auryn/tests.toml`:
+Any other test suite works too, in any language, if you can give two commands: one that lists the
+tests, and one that runs a single test and writes its coverage as LCOV, Cobertura or Go coverage.
+For example, a C project's suite can run each test against a binary built with `--coverage` and
+convert the result with `lcov`. List the runner in `.auryn/tests.toml`:
 
 ```toml
 [[runner]]
@@ -374,9 +477,12 @@ name = "integration"
 kind = "command"                          # or pytest | go | cargo
 root = "tests/integration"
 list = "./list_tests.sh"                  # prints one test id per line
-run  = "./run_one.sh {id} {coverage_out}" # runs one test, writes its coverage
+run  = "./run_one.sh {id} {coverage_out}" # runs one test, writes its coverage to {coverage_out}
 format = "lcov"                           # lcov | cobertura | go
 ```
+
+When no runner is found, the push run fails the job and builds no graph, so pull requests keep
+running the whole suite.
 
 If your `.gitignore` ignores `.auryn/`, let this one file through:
 
@@ -385,13 +491,71 @@ If your `.gitignore` ignores `.auryn/`, let this one file through:
 !/.auryn/tests.toml
 ```
 
+## Using your own FalkorDB
+
+The cache keeps the graph private to CI. To use it from elsewhere too, for example from your team's
+coding agents through Auryn's MCP server, keep it on a [FalkorDB](https://www.falkordb.com)
+instance instead: [FalkorDB Cloud](https://app.falkordb.cloud), or your own
+(`docker run -d -p 6379:6379 -v falkordb-data:/data falkordb/falkordb:latest`), reachable from your
+runners. Add the host as a repository variable and the password as a secret:
+
+```yaml
+        with:
+          falkordb-host: ${{ vars.FALKORDB_HOST }}
+          falkordb-password: ${{ secrets.FALKORDB_PASSWORD }}
+```
+
+The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
+deleted when it closes. Pull requests from forks get no secrets, so they can't reach a
+password-protected instance (they run the whole suite).
+
+<details><summary>Changing the installed language plugins</summary>
+
+When a language's plugin is no longer installed, the graph keeps that language's nodes. If its
+files are gone too, or after the upgrade from v1.1 (which installed every plugin, infrastructure
+ones included), those nodes can only add tests. If you leave out a language with `languages:` while
+its files are still there, delete the graph so the next push rebuilds it: its nodes would stop
+following edits to those files.
+</details>
+
+## Troubleshooting
+
+**Every pull request runs the whole suite.** The summary line says why, after `whole suite:`.
+The usual causes:
+- the first push run hasn't finished yet, or it failed: check the latest run on the default branch;
+- no run on the default branch for 7 days (no push, no nightly run), so GitHub dropped the cache
+  entry: the next push rebuilds it;
+- the pull request changes a build or dependency file, or code every test depends on (see
+  [Safety](#safety)).
+
+**The same tests run on every pull request.** They failed in the last recording on the default
+branch, and a failed test runs until it passes. The pull request's report gives "failed last run"
+as their reason, and the push run's log shows why they failed. Fix them, or skip them in CI.
+
+**The first push run times out.** It records every test, one at a time. Raise `timeout-minutes`,
+and for pytest install `pytest-xdist` so it uses every core.
+
+**"No tests affected", but I changed code.** No recorded test runs the changed lines. The report
+lists such functions as run by no known test. Add a test for them, or rely on the nightly full run.
+
+**The push run fails with no runner found.** Your runner wasn't detected: name it in
+`.auryn/tests.toml` (see [Custom runners](#custom-runners)).
+
+**The comment doesn't appear.** The job needs `pull-requests: write`, and pull requests from forks
+get a read-only token. The selection itself still works.
+
 ## Limits
 
-- **Windows and Intel macOS runners** can't run the embedded FalkorDB; use your own FalkorDB there.
-- **Test ids are file-based** (`path::test`). For Go and Rust, the workflow turns them into the
-  runner's own arguments, as shown in step 1.
+- **Windows and Intel macOS runners** can't run the embedded FalkorDB. Use
+  [your own FalkorDB](#using-your-own-falkordb) there.
+- **Test ids are file-based** (`path::test`). For Go, Rust and Java, the workflow turns them into
+  the runner's own arguments, as shown in [Other languages](#other-languages).
 
 ## Developing the action
 
 See [dev/README.md](dev/README.md). It runs the whole flow locally with
 [act](https://github.com/nektos/act) against real projects.
+
+## License
+
+[MIT](LICENSE)
