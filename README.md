@@ -41,7 +41,7 @@ on:
     branches: [main]                      # your default branch
   schedule:
     - cron: "0 3 * * *"                   # nightly: the whole suite, all coverage recorded again
-  workflow_dispatch:                      # by hand: the same as the nightly run
+  workflow_dispatch:                      # by hand, on the default branch: the same as the nightly run
   pull_request:
     types: [opened, synchronize, reopened, closed]   # "closed" deletes the PR's cache entries
 
@@ -93,7 +93,7 @@ jobs:
 | Part | Why |
 |---|---|
 | `push` to the default branch | Updates the graph and records the coverage of the tests the push affects. |
-| `schedule` (nightly), `workflow_dispatch` | Records every test's coverage again, and is your regular full-suite run. Run it by hand from the Actions tab. |
+| `schedule` (nightly), `workflow_dispatch` | Records every test's coverage again, and is your regular full-suite run. Run it by hand from the Actions tab, on the default branch (on another branch it does nothing). |
 | `pull_request` | Selects the tests. `closed` only cleans up the pull request's cache entries. |
 | `actions: write` | Lets the action delete the graph's older cache entries. Without it they expire on their own. |
 | `continue-on-error` on pull requests | If the action fails, the next step runs the whole suite instead of failing the PR. |
@@ -192,10 +192,16 @@ A test is a whole test **file**. Install your dependencies first: the action use
 ```
 
 ```yaml
-        run: |
-          if [ "$ALL" = true ]; then npx jest                 # or: npx vitest run
-          elif [ -s "$TESTS_FILE" ]; then
-            xargs -r -d '\n' -a "$TESTS_FILE" npx jest --runTestsByPath   # or: npx vitest run
+        run: |   # Jest
+          if [ "$ALL" = true ]; then npx jest
+          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" npx jest --runTestsByPath
+          else echo "No tests affected."; fi
+```
+
+```yaml
+        run: |   # Vitest
+          if [ "$ALL" = true ]; then npx vitest run
+          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" npx vitest run
           else echo "No tests affected."; fi
 ```
 </details>
