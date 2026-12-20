@@ -111,7 +111,7 @@ runs:
     - name: Restore the graph
       id: restore
       if: inputs.falkordb-host == '' && github.event.action != 'closed'
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: ${{ runner.temp }}/auryn-graph
         key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -143,7 +143,7 @@ runs:
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
     - name: Save the graph
       if: steps.run.outputs.save == 'true'
-      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: ${{ runner.temp }}/auryn-graph
         key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
