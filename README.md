@@ -322,8 +322,9 @@ those.
   `workflow_dispatch`) records every test again.
 - **Pull requests:** each run starts from the default branch's newest graph and brings it up to the
   pull request's latest commit (seconds). Tests are selected from the diff between the pull request
-  and the commit it branched from. A pull request never saves a graph of its own, so it always sees
-  the default branch's latest coverage.
+  and the commit it branched from. With the cache (the default), a pull request never saves a graph
+  of its own, so it always sees the default branch's latest coverage; with
+  [your own FalkorDB](#using-your-own-falkordb), each pull request keeps a copy, deleted when it closes.
 - **Selection:** a test runs when lines it executed changed. A change that touches only comments,
   blank lines or docstrings can't change any test's result, so it selects nothing.
 - **The cache:** one entry for the default branch, a few MB (FalkorDB's graph is 17 MB). Each push
