@@ -44,6 +44,9 @@ request's `uv.toml` or `[tool.uv]` can't change where Auryn is installed from).
 `dev/fetch-test.sh` checks that a failed `git fetch` of a needed commit is retried (three tries)
 before the run gives up.
 
+`dev/tidy-test.sh` checks which graph cache entries `scripts/tidy.sh` deletes, against a stubbed
+cache API: only the ones saved before the run's own, so two overlapping runs never leave none.
+
 ## Limits of act
 
 act's runner image is a smaller Ubuntu than GitHub's, and the event payload is the hand-written

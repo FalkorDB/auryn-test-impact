@@ -60,7 +60,8 @@ permissions:
   actions: write                              # ← Auryn keeps its graph in the Actions cache
   pull-requests: write                        # ← a short comment on each pull request
 
-concurrency:                                  # ← pushes take turns; a new PR push cancels the old run
+concurrency:                                  # ← pushes take turns (they update the graph); a new
+                                              #   push to a pull request cancels its outdated run
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
