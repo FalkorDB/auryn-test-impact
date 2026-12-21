@@ -42,7 +42,8 @@ timed by the whole CI test job, build included.
 
 ## Quick start
 
-Add one step to the workflow that runs your tests, and change the test command. This example is
+Add a few lines to the workflow that already runs your tests: the trigger, two permissions, a
+concurrency group, Auryn's step, and a new test command. This example is
 for Python with pytest; for Go, Rust, JavaScript/TypeScript or Java, see
 [Other languages](docs/languages.md).
 
