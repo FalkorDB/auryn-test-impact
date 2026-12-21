@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Delete this ref's graph entries in the Actions cache except $KEEP (empty: all of them, when a
-# pull request closes). Needs `actions: write`; without it, entries expire after 7 days unused.
+# Delete this ref's graph entries in the Actions cache saved before $KEEP (empty: all of them, when
+# a pull request closes). Only older ones: two runs that overlap (two quick merges) would otherwise
+# delete each other's, and leave none. Needs `actions: write`; without it, entries expire after 7
+# days unused.
 set -euo pipefail
 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches"
 hdr=(-H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json")
 ids=$(curl -fsS -G "${hdr[@]}" "$api" --data-urlencode "key=$PREFIX" --data-urlencode "ref=$REF" \
         --data-urlencode "per_page=100" |
-      jq -r --arg keep "$KEEP" --arg pre "$PREFIX" '.actions_caches[] | select((.key | startswith($pre)) and .key != $keep) | .id') || {
+      jq -r --arg keep "$KEEP" --arg pre "$PREFIX" '
+        [.actions_caches[] | select(.key | startswith($pre))] as $all
+        | ($all | map(select(.key == $keep)) | .[0].created_at) as $at   # null: not listed yet, keep all
+        | $all[] | select(.key != $keep and ($keep == "" or ($at != null and .created_at < $at))) | .id') || {
   echo "::notice::Couldn't list the graph's cache entries (give the workflow 'actions: write' to keep one per branch); older ones expire after 7 days unused."
   exit 0
 }
