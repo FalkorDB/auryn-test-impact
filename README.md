@@ -42,67 +42,51 @@ timed by the whole CI test job, build included.
 
 ## Quick start
 
-You need tests that already run in GitHub Actions with a [supported runner](#whats-supported), on
-Linux runners. This example is for Python with pytest; for Go, Rust, JavaScript/TypeScript or Java,
-change the two marked steps as shown in [Other languages](docs/languages.md).
+Add one step to the workflow that runs your tests, and change the test command. This example is
+for Python with pytest; for Go, Rust, JavaScript/TypeScript or Java, see
+[Other languages](docs/languages.md).
 
-**1. Add `.github/workflows/tests.yml`:**
+**1. Edit your test workflow** (the lines marked ← are new or changed):
 
 ```yaml
-name: tests
 on:
   push:
-    branches: [main]                      # your default branch
-  schedule:
-    - cron: "0 3 * * *"                   # nightly: the whole suite, all coverage recorded again
-  workflow_dispatch:                      # the same, by hand, on the default branch
+    branches: [main]                          # ← your default branch: Auryn records coverage here
   pull_request:
-    types: [opened, synchronize, reopened, closed]   # "closed" cleans up the PR's cache entries
 
 permissions:
   contents: read
-  actions: write                          # replaces the graph's cache entry instead of adding more
-  pull-requests: write                    # the comment with the numbers on each pull request
-
-concurrency:                              # one run per PR; on the default branch, runs queue
-  group: tests-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  actions: write                              # ← Auryn keeps its graph in the Actions cache
+  pull-requests: write                        # ← a short comment on each pull request
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 60                   # the first run records every test; size this to your suite
     steps:
       - uses: actions/checkout@v4
-
-      # ① Set up your project, as your current workflow does
       - uses: actions/setup-python@v5
-        if: github.event.action != 'closed'
         with:
           python-version: "3.12"
-      - run: pip install -e . pytest pytest-cov pytest-xdist
-        if: github.event.action != 'closed'
+      - run: pip install -e . pytest pytest-cov    # ← pytest-cov
 
-      - id: auryn
+      - id: auryn                             # ←
         uses: FalkorDB/auryn-test-impact@v1
-        continue-on-error: ${{ github.event_name == 'pull_request' }}   # on a PR, a failure runs everything
+        continue-on-error: true               # if it fails, every test runs
 
-      # ② Run the selected tests
-      - name: Run the selected tests
-        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+      - name: Run the tests                   # ← was: pytest
         env:
-          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}   # one test id per line
-          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all == 'true' }}
+          ALL: ${{ steps.auryn.outputs.run-all != 'false' }}
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" pytest
-          else echo "No tests affected."; fi
+          else xargs -r -d '\n' -a "$TESTS_FILE" pytest; fi
 ```
 
-**2. Merge it to your default branch.** The first run records the coverage of every test, one at a
-time, so it's slower than your usual suite (with `pytest-xdist` it uses every core). It happens
-once: later pushes re-run only the tests a push affects. Until it finishes, pull requests run
-everything.
+Pushes to your default branch still run every test; pull requests run only the ones they need.
+
+**2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
+longer than your usual suite (with `pytest-xdist` installed it uses every core). It happens once:
+later pushes record only what they change.
 
 **3. Open a pull request.** Only the affected tests run, and the pull request gets one short
 comment, updated on each push:
@@ -130,8 +114,8 @@ action runs more:
   action fails.
 - **A config or data file in a subfolder** runs every test under that folder.
 
-Keep the nightly full run: coverage can't see everything, such as a test that depends on timing or
-on another test's leftovers.
+Pushes to your default branch keep running the whole suite, which also catches what coverage
+can't see, such as a test that depends on timing or on another test's leftovers.
 
 ## What's supported
 
@@ -152,7 +136,7 @@ as in the quick start, give `test` its own `permissions: contents: read`). The i
 ```yaml
 jobs:
   select:
-    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -173,7 +157,7 @@ jobs:
 
   test:
     needs: select
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.action != 'closed' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     strategy:
       matrix:
         python: ["3.11", "3.12", "3.13"]
@@ -191,7 +175,7 @@ jobs:
           else echo "No tests affected."; fi
 ```
 
-Keep the push and nightly runs, which record coverage, in a job like the quick start's. Job outputs
+Pushes to your default branch, which record coverage, still need a job like the quick start's. Job outputs
 are limited to 1 MB in all; for a larger selection, run the tests in the job that selects them.
 </details>
 
@@ -252,7 +236,7 @@ All inputs are optional.
 - **The first push run times out.** It records every test one at a time: raise `timeout-minutes`,
   and for pytest install `pytest-xdist`.
 - **"No tests affected", but I changed code.** No recorded test runs those lines, and the report
-  lists them. Add a test, or rely on the nightly full run.
+  lists them. Add a test; the full run on your default branch still covers it.
 - **The push run fails with "no runner found".** Name your runner in `.auryn/tests.toml`: see
   [Custom runners](docs/custom-runners.md).
 - **Windows or Intel macOS runners** can't run the embedded FalkorDB: use

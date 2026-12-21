@@ -1,13 +1,12 @@
 # Other languages
 
-Change step ① (setup) and step ② (run) of the [quick-start workflow](../README.md#quick-start). Test ids differ per runner, so the
-run step turns them into that runner's arguments.
+Keep your own setup steps and change the test command of the [quick start](../README.md#quick-start).
+Test ids differ per runner, so the command turns them into that runner's arguments.
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
 
 ```yaml
       - uses: actions/setup-go@v5
-        if: github.event.action != 'closed'
         with:
           go-version-file: go.mod
 ```
@@ -15,12 +14,12 @@ run step turns them into that runner's arguments.
 ```yaml
         run: |
           if [ "$ALL" = true ]; then go test ./...
-          elif [ -s "$TESTS_FILE" ]; then
+          else
             for pkg in $(sed 's/::.*//' "$TESTS_FILE" | sort -u); do
               names=$(grep "^$pkg::" "$TESTS_FILE" | sed 's/.*:://' | paste -sd'|' -)
               go test "./$pkg" -run "^($names)\$"
             done
-          else echo "No tests affected."; fi
+          fi
 ```
 </details>
 
@@ -28,7 +27,6 @@ run step turns them into that runner's arguments.
 
 ```yaml
       - uses: dtolnay/rust-toolchain@stable
-        if: github.event.action != 'closed'
         with:
           components: llvm-tools-preview      # the coverage tools
 ```
@@ -36,9 +34,7 @@ run step turns them into that runner's arguments.
 ```yaml
         run: |
           if [ "$ALL" = true ]; then cargo test --workspace
-          elif [ -s "$TESTS_FILE" ]; then
-            sed 's/.*:://' "$TESTS_FILE" | sort -u | xargs -r cargo test --workspace --
-          else echo "No tests affected."; fi
+          else sed 's/.*:://' "$TESTS_FILE" | sort -u | xargs -r cargo test --workspace --; fi
 ```
 
 cargo matches test names as substrings, so a test elsewhere with the same name also runs.
@@ -52,26 +48,22 @@ A test is a whole test **file**. Install your dependencies first: the action use
 
 ```yaml
       - uses: actions/setup-node@v4
-        if: github.event.action != 'closed'
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-        if: github.event.action != 'closed'
 ```
 
 ```yaml
         run: |   # Jest
           if [ "$ALL" = true ]; then npx jest
-          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" npx jest --runTestsByPath
-          else echo "No tests affected."; fi
+          else xargs -r -d '\n' -a "$TESTS_FILE" npx jest --runTestsByPath; fi
 ```
 
 ```yaml
         run: |   # Vitest
           if [ "$ALL" = true ]; then npx vitest run
-          elif [ -s "$TESTS_FILE" ]; then xargs -r -d '\n' -a "$TESTS_FILE" npx vitest run
-          else echo "No tests affected."; fi
+          else xargs -r -d '\n' -a "$TESTS_FILE" npx vitest run; fi
 ```
 </details>
 
@@ -82,7 +74,6 @@ Auryn adds JaCoCo's agent and its own to the test JVMs; your build needs no chan
 
 ```yaml
       - uses: actions/setup-java@v4
-        if: github.event.action != 'closed'
         with:
           distribution: temurin
           java-version: 21        # the JDK your build already uses
