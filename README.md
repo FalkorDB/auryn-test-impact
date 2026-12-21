@@ -35,9 +35,9 @@ the tests Auryn picked:
 
 <details><summary>How these were measured</summary>
 
-Each commit was run twice on the same machine, with the full suite and with Auryn's selection.
-For Prometheus, networkx and FalkorDB the time is the tests' own run time; Valkey ran on GitHub's
-runners, and its time is the whole CI test job, build included. Valkey's Tcl suite plugs in as a
+Each commit was run twice: with the full suite and with Auryn's selection. Prometheus, networkx
+and FalkorDB ran on one machine, timed by the tests' own run time. Valkey ran on GitHub's runners,
+timed by the whole CI test job, build included. Valkey's Tcl suite plugs in as a
 [custom runner](docs/custom-runners.md).
 
 Averages per commit:
