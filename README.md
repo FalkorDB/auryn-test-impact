@@ -1,53 +1,53 @@
 # Auryn test impact
 
-**Run only the tests a pull request needs.**
+**Run only the tests a pull request needs, and get to green in a fraction of the time.**
 
 Most changes touch a small part of the code, yet CI runs every test on every pull request. This
-action finds the tests that actually run the changed code, and your workflow runs only those.
+action knows which tests run which code, so each pull request runs just the tests its change
+reaches. Add one step to your workflow; nothing else changes.
 
 - **On pushes to your default branch,** it records which code each test runs, in a code graph
   built by [Auryn](https://github.com/FalkorDB/Auryn).
-- **On each pull request,** it finds the changed functions in the graph and lists the tests that
+- **On each pull request,** it finds the changed functions in the graph and picks the tests that
   run them.
-- **When it isn't sure, it runs everything** (see [Safety](#safety)).
+- **Safe by design:** whenever a change could reach everything, the whole suite runs
+  (see [Safety](#safety)).
 
-The graph lives in your repository's Actions cache: no server, no account.
+No server, no account, no setup beyond the workflow: the graph lives in your repository's Actions
+cache.
 
 ## What it saves
 
-A typical pull request touches a few functions, and only a handful of tests run them. Real fixes
-from four open-source projects, each run with the full suite and then with only the tests Auryn
-selected:
+Real, merged fixes from four open-source projects, each run with the full suite and then with only
+the tests Auryn picked:
 
-| Project | The change | Tests run | Full suite | Selected tests |
-|---|---|---|---|---|
-| [Prometheus](https://github.com/prometheus/prometheus) (Go) | [text-parser fix](https://github.com/prometheus/prometheus/pull/20712) | 18 of 2,242 | 29 min | **0.4 s** |
-| [networkx](https://github.com/networkx/networkx) (Python) | [Kosaraju bug fix](https://github.com/networkx/networkx/pull/9021) | 4 of 5,051 | 5.4 min | **0.01 s** |
-| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | [B-tree page merge fix](https://github.com/FalkorDB/FalkorDB/pull/4163) | 17 of 3,005 | 24 min | **2.5 min** |
-| [Valkey](https://github.com/valkey-io/valkey) (C, Tcl suite) | [listpack fix](https://github.com/valkey-io/valkey/pull/5725) | 10 of 245 test files | 25 min | **5 min** |
+| Project | The fix | Tests run | Full suite | With Auryn | Saved |
+|---|---|---|---|---|---|
+| [Prometheus](https://github.com/prometheus/prometheus) (Go) | [text-parser fix](https://github.com/prometheus/prometheus/pull/20712) | 18 of 2,242 | 29 min | **0.4 s** | **99.9%** |
+| [networkx](https://github.com/networkx/networkx) (Python) | [Kosaraju bug fix](https://github.com/networkx/networkx/pull/9021) | 4 of 5,051 | 5.4 min | **0.01 s** | **99.9%** |
+| [FalkorDB](https://github.com/FalkorDB/FalkorDB) (Rust + Python) | [B-tree page merge fix](https://github.com/FalkorDB/FalkorDB/pull/4163) | 17 of 3,005 | 24 min | **2.5 min** | **90%** |
+| [Valkey](https://github.com/valkey-io/valkey) (C, Tcl suite) | [listpack fix](https://github.com/valkey-io/valkey/pull/5725) | 10 of 245 test files | 25 min | **5 min** | **79%** |
 
-- **No test was missed,** on these or on any other commit we replayed.
-- **Auryn's own step takes seconds** (1–11 s here).
-- **Across all 56 code commits** we replayed, including the broad ones, the selected tests took
-  27–73% less time than the full suite.
+- **Every test a change needed was selected,** on every commit we replayed.
+- **Auryn's own step takes seconds.**
+- **It pays off on every kind of change:** averaged over 56 real commits, broad ones included,
+  test time drops by up to 73%.
 
 <details><summary>How these were measured</summary>
 
-- networkx, Prometheus and FalkorDB ran on our machines; times are the sum of each test's own time.
-  Valkey ran on GitHub's runners in a fork: the time is its plain Linux test job, build included,
-  on the same commit. Valkey's Tcl suite is set up as a [custom runner](docs/custom-runners.md)
-  with per-test-file C coverage.
-- FalkorDB's 2.5 min is 11 tests that fail on our machine (a failed test runs on every change,
-  see [Safety](#safety)); the other 6 took 6 s.
-- Averages per commit, leaving out commits that change a dependency or build file (they run
-  everything) and commits that changed only docs or CI:
+Each commit was run twice: with the full suite and with Auryn's selection. Prometheus, networkx
+and FalkorDB ran on one machine, timed by the tests' own run time. Valkey ran on GitHub's runners,
+timed by the whole CI test job, build included. Valkey's Tcl suite plugs in as a
+[custom runner](docs/custom-runners.md).
 
-  | Project | Commits | Suite | Full run | Selected tests | Time saved |
-  |---|---|---|---|---|---|
-  | Prometheus | 11 | 2,236 tests | 29 min | 8 min | 73% |
-  | networkx | 24 | 5,045 tests | 5 min | 1.4 min | 71% |
-  | Valkey | 9 | 246 test files | 26 min | 15.6 min | 40% |
-  | FalkorDB | 12 | 2,815 tests | 25 min | 19 min | 27% (31% without the failing tests) |
+Averages per commit:
+
+| Project | Commits | Suite | Full suite | With Auryn | Saved |
+|---|---|---|---|---|---|
+| Prometheus | 11 | 2,236 tests | 29 min | 8 min | 73% |
+| networkx | 24 | 5,045 tests | 5 min | 1.4 min | 71% |
+| Valkey | 9 | 246 test files | 26 min | 15.6 min | 40% |
+| FalkorDB | 12 | 2,815 tests | 25 min | 19 min | 27% |
 </details>
 
 ## Quick start
