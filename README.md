@@ -59,6 +59,10 @@ permissions:
   actions: write                              # ← Auryn keeps its graph in the Actions cache
   pull-requests: write                        # ← a short comment on each pull request
 
+concurrency:                                  # ← pushes take turns; a new PR push cancels the old run
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -85,7 +89,7 @@ jobs:
 Pushes to your default branch still run every test; pull requests run only the ones they need.
 
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
-longer than your usual suite (with `pytest-xdist` installed it uses every core). It happens once:
+longer than your usual suite (add `pytest-xdist` to the install and it uses every core). It happens once:
 later pushes record only what they change.
 
 **3. Open a pull request.** Only the affected tests run, and the pull request gets one short
