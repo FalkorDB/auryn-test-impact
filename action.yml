@@ -49,8 +49,8 @@ inputs:
       Empty = the ones for the file types in the repository. Only the code tests run matters.
     default: ""
   comment:
-    description: "\"true\": on a pull request, keep one short comment with the numbers (tests selected, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it."
-    default: "false"
+    description: "On a pull request, keep one short comment with the numbers (tests selected, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it. \"false\" turns it off."
+    default: "true"
   auryn-wheels:
     description: Development only. A folder of Auryn wheels to install instead of PyPI.
     default: ""
