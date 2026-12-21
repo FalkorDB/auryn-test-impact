@@ -114,7 +114,8 @@ comment, updated on each push:
 
 The run's summary page has the full report: each selected test with the reason it was picked, and
 any changed function that no test runs. Pull requests from forks get a read-only token, so they get
-the report but no comment.
+the report but no comment. To keep `pull-requests: write` away from the job that runs your tests,
+use the [several test jobs](#recipes) recipe, or set `comment: false` and drop the permission.
 
 ## Safety
 
@@ -146,7 +147,8 @@ on another test's leftovers.
 <details><summary><b>Several test jobs</b> (a matrix, sanitizers, platforms): select once, pass the list on</summary>
 
 The selecting job runs none of the pull request's code (Auryn only parses it), so it alone holds
-`pull-requests: write`. The ids travel as a JSON list, so an id with spaces stays whole.
+`pull-requests: write`; the test jobs get only what they ask for (with workflow-wide permissions
+as in the quick start, give `test` its own `permissions: contents: read`). The ids travel as a JSON list, so an id with spaces stays whole.
 
 ```yaml
 jobs:
