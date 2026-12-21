@@ -79,7 +79,7 @@ jobs:
 
       - name: Run the tests                   # ← was: pytest
         env:
-          ALL: ${{ steps.auryn.outputs.run-all != 'false' }}
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}
           TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
         run: |
           if [ "$ALL" = true ]; then pytest
