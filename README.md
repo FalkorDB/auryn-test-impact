@@ -37,17 +37,7 @@ the tests Auryn picked:
 
 Each commit was run twice: with the full suite and with Auryn's selection. Prometheus, networkx
 and FalkorDB ran on one machine, timed by the tests' own run time. Valkey ran on GitHub's runners,
-timed by the whole CI test job, build included. Valkey's Tcl suite plugs in as a
-[custom runner](docs/custom-runners.md).
-
-Averages per commit:
-
-| Project | Commits | Suite | Full suite | With Auryn | Saved |
-|---|---|---|---|---|---|
-| Prometheus | 11 | 2,236 tests | 29 min | 8 min | 73% |
-| networkx | 24 | 5,045 tests | 5 min | 1.4 min | 71% |
-| Valkey | 9 | 246 test files | 26 min | 15.6 min | 40% |
-| FalkorDB | 12 | 2,815 tests | 25 min | 19 min | 27% |
+timed by the whole CI test job, build included.
 </details>
 
 ## Quick start
