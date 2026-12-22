@@ -234,9 +234,14 @@ case "$EVENT:$EVENT_ACTION" in
     scoped="$RUNNER_TEMP/auryn-scoped-tests.txt"; : > "$scoped"; scoped_all=false
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then
       all=true; why="$(why_all "$sel")"
-      out run-all-files "$(oneline "$(jq -r '.run_all | join(" ")' <<<"$sel")")"
-      jq -r '.tests | keys[]' <<<"$sel" > "$scoped"
-      if big "$sel" || [ "$(wc -c < "$scoped")" -gt 900000 ]; then scoped_all=true; : > "$scoped"; fi
+      # only files the change touches: anything else (coverage it can't use) concerns every job
+      if jq -r '.run_all[]' <<<"$sel" | grep -vxFf <(git diff --name-only --no-renames "$base" "$head") >/dev/null; then
+        scoped_all=true
+      else
+        out run-all-files "$(oneline "$(jq -r '.run_all | join(" ")' <<<"$sel")")"
+        jq -r '.tests | keys[]' <<<"$sel" > "$scoped"
+        if big "$sel" || [ "$(wc -c < "$scoped")" -gt 900000 ]; then scoped_all=true; : > "$scoped"; fi
+      fi
     elif big "$sel"; then  # little left to save: the project's own command is simpler, often faster
       all=true; why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests are affected"
     fi
