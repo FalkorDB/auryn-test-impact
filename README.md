@@ -228,6 +228,8 @@ All inputs are optional.
 | `run-all` | `true` when the change needs the whole suite |
 | `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected or `run-all` is `true` |
 | `tests` | The same ids, space-separated (a long list doesn't fit an environment variable: use `tests-file`) |
+| `run-all-files` | The changed files that need the whole suite, when that is why `run-all` is `true` (a lockfile, a build file) |
+| `scoped-tests-file`, `scoped-run-all` | The rest of the selection, for a job those files don't concern: in a workflow whose jobs each install from their own lockfile, only the job whose lockfile changed needs the whole suite |
 | `summary` | One line, e.g. `100/300 tests selected (66% not run)` or `300/300 tests selected (whole suite: pom.xml changed)` |
 | `selected`, `total` | Tests to run, and tests the recorded coverage knows |
 | `graph` | The graph this run used |
