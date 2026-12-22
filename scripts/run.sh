@@ -229,8 +229,14 @@ case "$EVENT:$EVENT_ACTION" in
     echo "$sel"
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
     all=false; why=""
+    # A file that needs the whole suite may concern one job only (its lockfile): for the others,
+    # the files and the rest of the selection, which they run instead (or all, when that is big)
+    scoped="$RUNNER_TEMP/auryn-scoped-tests.txt"; : > "$scoped"; scoped_all=false
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then
       all=true; why="$(why_all "$sel")"
+      out run-all-files "$(oneline "$(jq -r '.run_all | join(" ")' <<<"$sel")")"
+      jq -r '.tests | keys[]' <<<"$sel" > "$scoped"
+      if big "$sel" || [ "$(wc -c < "$scoped")" -gt 900000 ]; then scoped_all=true; : > "$scoped"; fi
     elif big "$sel"; then  # little left to save: the project's own command is simpler, often faster
       all=true; why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests are affected"
     fi
@@ -241,6 +247,8 @@ case "$EVENT:$EVENT_ACTION" in
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
     out tests-file "$list"
+    out scoped-run-all "$scoped_all"
+    out scoped-tests-file "$scoped"
     # One line: the tests selected out of all the tests the coverage knows (the whole suite: all of them)
     total=$(jq '.known_tests // 0' <<<"$sel")
     if $all; then selected=$total; else selected=$(grep -c . "$list" || true); fi

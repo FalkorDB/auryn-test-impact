@@ -64,6 +64,15 @@ outputs:
   run-all:
     description: "true when the change needs the whole suite."
     value: ${{ steps.run.outputs.run-all }}
+  run-all-files:
+    description: When run-all is true because changed files need the whole suite (a lockfile, a build file), those files, space-separated. A workflow whose jobs each install from their own lockfile can run the whole suite only in the job a changed lockfile concerns, and scoped-tests-file in the others.
+    value: ${{ steps.run.outputs.run-all-files }}
+  scoped-tests-file:
+    description: With run-all-files, a file of the other tests the change selects, one per line, for a job those files don't concern. Empty when nothing else is affected or scoped-run-all is true.
+    value: ${{ steps.run.outputs.scoped-tests-file }}
+  scoped-run-all:
+    description: With run-all-files, true when the rest of the change needs the whole suite as well.
+    value: ${{ steps.run.outputs.scoped-run-all }}
   graph:
     description: The graph this run used.
     value: ${{ steps.run.outputs.graph }}
