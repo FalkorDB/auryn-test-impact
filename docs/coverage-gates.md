@@ -46,6 +46,8 @@ flag_management:
   request changed.
 - **Patch coverage stays honest:** the action selects the tests that run the changed code, so
   the changed lines are covered by tests that ran.
+- **A pull request that selects no tests** uploads nothing, and the Codecov action only warns
+  (`fail_ci_if_error` is off by default): Codecov carries all of `tests` forward.
 - **Only suites the action selects need this.** Coverage from tests that always run all of them
   can keep its upload as it is.
 
@@ -54,12 +56,15 @@ commit's uploads, a pull request carries part of them, and shows a small drop (â
 
 ## Coveralls
 
-Use parallel builds with the same two flags, and carry the full one forward when the build finishes:
+Use parallel builds with the same two flags, and carry the full one forward when the build finishes.
+`allow-empty` keeps a pull request that selects no tests from failing: it uploads no coverage,
+which Coveralls rejects by default.
 
 ```yaml
       - uses: coverallsapp/github-action@v2
         with:
           parallel: true
+          allow-empty: true
           flag-name: tests${{ steps.auryn.outputs.run-all == 'false' && '-selected' || '' }}
 
   # once every test job is done

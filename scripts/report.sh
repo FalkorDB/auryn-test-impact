@@ -169,9 +169,14 @@ coverage_gate_note() {
     < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \))
   _gate_uses() { [ ${#flows[@]} -gt 0 ] && grep -lq "$1" "${flows[@]}" 2>/dev/null; }
   if [ -n "$cfg" ] || _gate_uses 'codecov/codecov-action'; then
-    { [ -n "$cfg" ] && grep -q carryforward "$cfg"; } || service=Codecov
+    # an active `carryforward: true` (not commented out, not false)
+    { [ -n "$cfg" ] && grep -qE '(^|[[:space:]{,])carryforward:[[:space:]]*true([[:space:]#,}]|$)' \
+        < <(grep -vE '^[[:space:]]*#' "$cfg"); } || service=Codecov
   elif _gate_uses 'coverallsapp/github-action'; then
-    grep -q carryforward "${flows[@]}" 2>/dev/null || service=Coveralls
+    # an active `carryforward:` naming a flag (not commented out, not empty or false)
+    grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?[A-Za-z0-9_$]' "${flows[@]}" 2>/dev/null \
+      && ! grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?false' "${flows[@]}" 2>/dev/null \
+      || service=Coveralls
   fi
   [ -n "$service" ] || return 0
   echo "This repository uploads coverage to $service. A pull request that runs only its selected tests uploads less coverage than the default branch, which $service reads as a drop. To carry the skipped tests' coverage forward, see https://github.com/FalkorDB/auryn-test-impact/blob/main/docs/coverage-gates.md"
