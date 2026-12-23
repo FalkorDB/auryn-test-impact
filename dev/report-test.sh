@@ -124,7 +124,10 @@ calls() { grep -c "^$1 " "$fake/log" || true; }
 : > "$fake/log"; post_comment "$(render_comment)" >/dev/null
 check "comment: another's marker comment is not ours: posted once" test "$(calls POST)$(calls PATCH)$(jq length "$fake/comments.json")" = "103"
 : > "$fake/log"; run_url="https://github.com/o/r/actions/runs/43"; post_comment "$(render_comment)" >/dev/null
-check "comment: same numbers, a new run: left alone" test "$(calls POST)$(calls PATCH)" = "00"
+check "comment: same numbers, a new run: its link updated" test "$(calls POST)$(calls PATCH)" = "01"
+check "comment: the link is the new run's" has "$(jq -r '.[2].body' "$fake/comments.json")" "runs/43"
+: > "$fake/log"; post_comment "$(render_comment)" >/dev/null
+check "comment: the same run again: left alone" test "$(calls POST)$(calls PATCH)" = "00"
 sel='{"tests": {"t/a.py::test_1": ["covers f"]}, "run_all": [], "uncovered": [], "known_tests": 300}'
 all=false why="" selected=1 total=300
 : > "$fake/log"; post_comment "$(render_comment)" >/dev/null

@@ -138,8 +138,9 @@ post_comment() {
     [ "$(jq length "$tmp")" -lt 100 ] && break
     page=$((page + 1))
   done
-  # the same numbers as last time (the run link aside): leave it, no notification
-  if [ -n "$id" ] && [ "$(grep -v '^\[Details →\]' <<<"$old")" = "$(grep -v '^\[Details →\]' <<<"$body")" ]; then
+  # word for word the same (a rerun of the same run): leave it. A new run with the same numbers still
+  # updates it: its link is to this run's report, whose selection may differ (an edit notifies no one)
+  if [ -n "$id" ] && [ "$old" = "$body" ]; then
     echo "The pull request's Auryn comment is up to date."
     rm -f "$tmp"; return 0
   fi
