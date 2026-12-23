@@ -181,6 +181,20 @@ sed -i.b 's/carryforward: ""/# carryforward: unit/' "$repo/.github/workflows/ci.
 check "gate: Coveralls with carryforward commented out: a note" has "$(coverage_gate_note "$repo")" "Coveralls"
 sed -i.b 's/# carryforward: unit/carryforward: ${{ vars.FLAGS }}/' "$repo/.github/workflows/ci.yml"
 check "gate: Coveralls carryforward from an expression: no note" test -z "$(coverage_gate_note "$repo")"
+# comments: a commented-out upload is no upload; a trailing comment is no setting
+echo '      # - uses: codecov/codecov-action@v5' > "$repo/.github/workflows/ci.yml"
+check "gate: a commented-out Codecov step: no note" test -z "$(coverage_gate_note "$repo")"
+printf 'flag_management:\n  default_rules:\n    carryforward: false # set carryforward: true to enable\n' > "$repo/codecov.yml"
+check "gate: carryforward false, true only in a comment: a note" has "$(coverage_gate_note "$repo")" "uploads coverage to Codecov."
+# both services: each checked on its own, one note
+printf 'flag_management:\n  default_rules:\n    carryforward: true\n' > "$repo/codecov.yml"
+echo '      - uses: coverallsapp/github-action@v2' > "$repo/.github/workflows/ci.yml"
+check "gate: Codecov carried, Coveralls not: a note for Coveralls" has "$(coverage_gate_note "$repo")" "uploads coverage to Coveralls. "
+printf 'coverage: {}\n' > "$repo/codecov.yml"
+check "gate: neither carried: one note for both" has "$(coverage_gate_note "$repo")" "to Codecov and Coveralls. A pull request"
+check "gate: neither carried: they read" has "$(coverage_gate_note "$repo")" "which they read as a drop"
+check "gate: one line" test "$(coverage_gate_note "$repo" | wc -l | tr -d ' ')" = 1
+rm "$repo/codecov.yml"
 check "gate: no .github at all: no note" test -z "$(coverage_gate_note "$(mktemp -d)")"
 rm -rf "$repo"
 

@@ -160,24 +160,30 @@ post_comment() {
 # the base commit: say so once, when the repository uploads to one and carries nothing forward.
 # Prints the note, or nothing. $1 = the checkout.
 coverage_gate_note() {
-  local root=${1:-.} cfg="" f flows=() service=""
+  local root=${1:-.} cfg="" f flows=() cfgtext="" flowtext="" services=() reader
   for f in codecov.yml .codecov.yml codecov.yaml .codecov.yaml .github/codecov.yml .github/.codecov.yml \
            .github/codecov.yaml .github/.codecov.yaml dev/codecov.yml dev/.codecov.yml; do
     [ -f "$root/$f" ] && { cfg="$root/$f"; break; }
   done
   [ -d "$root/.github/workflows" ] && while IFS= read -r f; do flows+=("$f"); done \
     < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \))
-  _gate_uses() { [ ${#flows[@]} -gt 0 ] && grep -lq "$1" "${flows[@]}" 2>/dev/null; }
-  if [ -n "$cfg" ] || _gate_uses 'codecov/codecov-action'; then
-    # an active `carryforward: true` (not commented out, not false)
-    { [ -n "$cfg" ] && grep -qE '(^|[[:space:]{,])carryforward:[[:space:]]*true([[:space:]#,}]|$)' \
-        < <(grep -vE '^[[:space:]]*#' "$cfg"); } || service=Codecov
-  elif _gate_uses 'coverallsapp/github-action'; then
-    # an active `carryforward:` naming a flag (not commented out, not empty or false)
-    grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?[A-Za-z0-9_$]' "${flows[@]}" 2>/dev/null \
-      && ! grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?false' "${flows[@]}" 2>/dev/null \
-      || service=Coveralls
+  # the YAML without its comments, whole-line or trailing: a commented-out step or setting is off
+  _gate_uncommented() { sed -E 's/(^|[[:space:]])#.*$//' "$@" 2>/dev/null || true; }
+  [ -n "$cfg" ] && cfgtext=$(_gate_uncommented "$cfg")
+  [ ${#flows[@]} -gt 0 ] && flowtext=$(_gate_uncommented "${flows[@]}")
+  # Codecov: a config file or its upload action; carried forward by an active `carryforward: true`
+  if [ -n "$cfg" ] || grep -q 'codecov/codecov-action' <<<"$flowtext"; then
+    grep -qE '(^|[[:space:]{,])carryforward:[[:space:]]*true([[:space:],}]|$)' <<<"$cfgtext" || services+=(Codecov)
   fi
-  [ -n "$service" ] || return 0
-  echo "This repository uploads coverage to $service. A pull request that runs only its selected tests uploads less coverage than the default branch, which $service reads as a drop. To carry the skipped tests' coverage forward, see https://github.com/FalkorDB/auryn-test-impact/blob/main/docs/coverage-gates.md"
+  # Coveralls: its upload action; carried forward by a `carryforward:` naming a flag (not empty or false)
+  if grep -q 'coverallsapp/github-action' <<<"$flowtext"; then
+    if ! grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?[A-Za-z0-9_$]' <<<"$flowtext" \
+       || grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?false' <<<"$flowtext"; then
+      services+=(Coveralls)
+    fi
+  fi
+  [ ${#services[@]} -gt 0 ] || return 0
+  local names=${services[0]} reader="${services[0]} reads"
+  if [ ${#services[@]} -gt 1 ]; then names="${services[0]} and ${services[1]}" reader="they read"; fi
+  echo "This repository uploads coverage to $names. A pull request that runs only its selected tests uploads less coverage than the default branch, which $reader as a drop. To carry the skipped tests' coverage forward, see https://github.com/FalkorDB/auryn-test-impact/blob/main/docs/coverage-gates.md"
 }
