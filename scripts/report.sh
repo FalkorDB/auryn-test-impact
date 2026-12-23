@@ -154,3 +154,36 @@ post_comment() {
   rm -f "$tmp"
   return 0
 }
+
+# A coverage gate that compares a pull request's coverage with the default branch's reads a run of
+# a few tests as a drop. Codecov and Coveralls can carry the skipped tests' coverage forward from
+# the base commit: say so once, when the repository uploads to one and carries nothing forward.
+# Prints the note, or nothing. $1 = the checkout.
+coverage_gate_note() {
+  local root=${1:-.} cfg="" f flows=() cfgtext="" flowtext="" services=() reader
+  for f in codecov.yml .codecov.yml codecov.yaml .codecov.yaml .github/codecov.yml .github/.codecov.yml \
+           .github/codecov.yaml .github/.codecov.yaml dev/codecov.yml dev/.codecov.yml; do
+    [ -f "$root/$f" ] && { cfg="$root/$f"; break; }
+  done
+  [ -d "$root/.github/workflows" ] && while IFS= read -r f; do flows+=("$f"); done \
+    < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \))
+  # the YAML without its comments, whole-line or trailing: a commented-out step or setting is off
+  _gate_uncommented() { sed -E 's/(^|[[:space:]])#.*$//' "$@" 2>/dev/null || true; }
+  [ -n "$cfg" ] && cfgtext=$(_gate_uncommented "$cfg")
+  [ ${#flows[@]} -gt 0 ] && flowtext=$(_gate_uncommented "${flows[@]}")
+  # Codecov: a config file or its upload action; carried forward by an active `carryforward: true`
+  if [ -n "$cfg" ] || grep -q 'codecov/codecov-action' <<<"$flowtext"; then
+    grep -qE '(^|[[:space:]{,])carryforward:[[:space:]]*true([[:space:],}]|$)' <<<"$cfgtext" || services+=(Codecov)
+  fi
+  # Coveralls: its upload action; carried forward by a `carryforward:` naming a flag (not empty or false)
+  if grep -q 'coverallsapp/github-action' <<<"$flowtext"; then
+    if ! grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?[A-Za-z0-9_$]' <<<"$flowtext" \
+       || grep -qE '^[[:space:]]*carryforward:[[:space:]]*["'"'"']?false' <<<"$flowtext"; then
+      services+=(Coveralls)
+    fi
+  fi
+  [ ${#services[@]} -gt 0 ] || return 0
+  local names=${services[0]} reader="${services[0]} reads"
+  if [ ${#services[@]} -gt 1 ]; then names="${services[0]} and ${services[1]}" reader="they read"; fi
+  echo "This repository uploads coverage to $names. A pull request that runs only its selected tests uploads less coverage than the default branch, which $reader as a drop. To carry the skipped tests' coverage forward, see https://github.com/FalkorDB/auryn-test-impact/blob/main/docs/coverage-gates.md"
+}

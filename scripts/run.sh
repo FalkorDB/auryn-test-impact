@@ -267,6 +267,13 @@ case "$EVENT:$EVENT_ACTION" in
     echo "::notice title=Auryn test impact::${line//%/%25}"
     why=$(oneline "$why")
     report
+    if ! $all; then  # a selection: a coverage gate may read it as a drop
+      gate=$(coverage_gate_note .)
+      if [ -n "$gate" ]; then
+        echo "::notice title=Auryn test impact: coverage gate::$gate"
+        printf '\n> **Coverage gate.** %s\n' "$gate" >> "$GITHUB_STEP_SUMMARY"
+      fi
+    fi
     # The graph isn't kept: the PR's next run starts again from the default branch's newest graph,
     # with any coverage recorded there since (a delta sync to the PR's commit takes seconds).
     ;;
