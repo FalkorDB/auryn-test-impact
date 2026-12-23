@@ -106,6 +106,10 @@ any changed function that no test runs. Pull requests from forks get a read-only
 the report but no comment. To keep `pull-requests: write` away from the job that runs your tests,
 use the [several test jobs](#recipes) recipe, or set `comment: false` and drop the permission.
 
+**Using Codecov or Coveralls?** A pull request that runs a few tests uploads a fraction of the
+coverage, which a project coverage gate reads as a drop. Two lines carry the skipped tests'
+coverage forward: see [Coverage gates](docs/coverage-gates.md).
+
 ## Safety
 
 A skipped test that should have run is a bug that reaches your main branch, so when in doubt, the
@@ -245,6 +249,9 @@ All inputs are optional.
   and for pytest install `pytest-xdist`.
 - **"No tests affected", but I changed code.** No recorded test runs those lines, and the report
   lists them. Add a test; the full run on your default branch still covers it.
+- **Codecov or Coveralls reports a big coverage drop on pull requests.** They compare a selection's
+  coverage with the full suite's: carry the skipped tests' coverage forward, see
+  [Coverage gates](docs/coverage-gates.md).
 - **The push run fails with "no runner found".** Name your runner in `.auryn/tests.toml`: see
   [Custom runners](docs/custom-runners.md).
 - **Windows or Intel macOS runners** can't run the embedded FalkorDB: use
@@ -254,6 +261,7 @@ All inputs are optional.
 
 - [Other languages](docs/languages.md): Go, Rust, JavaScript/TypeScript, Java
 - [Custom runners](docs/custom-runners.md): any test suite, in any language
+- [Coverage gates](docs/coverage-gates.md): Codecov and Coveralls on pull requests that run a selection
 - [Your own FalkorDB](docs/own-falkordb.md): keep the graph on a server, where your coding agents can query it too
 - [Developing the action](dev/README.md)
 

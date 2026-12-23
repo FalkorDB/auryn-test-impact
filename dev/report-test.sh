@@ -155,4 +155,23 @@ check "comment: and says why" has "$out" "moved past abc"
 check "comment: unreadable head: left alone" test "$(calls POST)$(calls PATCH)" = "00"
 check "comment: unreadable head: a notice" has "$out" "can't read the pull request's head"
 
+# The coverage-gate note: once a repository uploads to Codecov or Coveralls and carries nothing forward
+repo=$(mktemp -d); mkdir -p "$repo/.github/workflows"
+check "gate: no coverage service: no note" test -z "$(coverage_gate_note "$repo")"
+echo 'coverage: {status: {project: {default: {threshold: 1%}}}}' > "$repo/codecov.yml"
+check "gate: codecov.yml without carryforward: a note" has "$(coverage_gate_note "$repo")" "uploads coverage to Codecov"
+check "gate: the note links the page" has "$(coverage_gate_note "$repo")" "docs/coverage-gates.md"
+printf 'flag_management:\n  individual_flags:\n    - name: tests\n      carryforward: true\n' >> "$repo/codecov.yml"
+check "gate: codecov.yml with carryforward: no note" test -z "$(coverage_gate_note "$repo")"
+rm "$repo/codecov.yml"; echo '      - uses: codecov/codecov-action@v5' > "$repo/.github/workflows/ci.yml"
+check "gate: the Codecov action, no config: a note" has "$(coverage_gate_note "$repo")" "Codecov"
+echo 'flag_management: {default_rules: {carryforward: true}}' > "$repo/.github/codecov.yml"
+check "gate: .github/codecov.yml with carryforward: no note" test -z "$(coverage_gate_note "$repo")"
+rm "$repo/.github/codecov.yml"; echo '      - uses: coverallsapp/github-action@v2' > "$repo/.github/workflows/ci.yml"
+check "gate: Coveralls without carryforward: a note" has "$(coverage_gate_note "$repo")" "Coveralls"
+printf '        with:\n          parallel-finished: true\n          carryforward: "unit"\n' >> "$repo/.github/workflows/ci.yml"
+check "gate: Coveralls with carryforward: no note" test -z "$(coverage_gate_note "$repo")"
+check "gate: no .github at all: no note" test -z "$(coverage_gate_note "$(mktemp -d)")"
+rm -rf "$repo"
+
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

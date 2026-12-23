@@ -154,3 +154,25 @@ post_comment() {
   rm -f "$tmp"
   return 0
 }
+
+# A coverage gate that compares a pull request's coverage with the default branch's reads a run of
+# a few tests as a drop. Codecov and Coveralls can carry the skipped tests' coverage forward from
+# the base commit: say so once, when the repository uploads to one and carries nothing forward.
+# Prints the note, or nothing. $1 = the checkout.
+coverage_gate_note() {
+  local root=${1:-.} cfg="" f flows=() service=""
+  for f in codecov.yml .codecov.yml codecov.yaml .codecov.yaml .github/codecov.yml .github/.codecov.yml \
+           .github/codecov.yaml .github/.codecov.yaml dev/codecov.yml dev/.codecov.yml; do
+    [ -f "$root/$f" ] && { cfg="$root/$f"; break; }
+  done
+  [ -d "$root/.github/workflows" ] && while IFS= read -r f; do flows+=("$f"); done \
+    < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \))
+  _gate_uses() { [ ${#flows[@]} -gt 0 ] && grep -lq "$1" "${flows[@]}" 2>/dev/null; }
+  if [ -n "$cfg" ] || _gate_uses 'codecov/codecov-action'; then
+    { [ -n "$cfg" ] && grep -q carryforward "$cfg"; } || service=Codecov
+  elif _gate_uses 'coverallsapp/github-action'; then
+    grep -q carryforward "${flows[@]}" 2>/dev/null || service=Coveralls
+  fi
+  [ -n "$service" ] || return 0
+  echo "This repository uploads coverage to $service. A pull request that runs only its selected tests uploads less coverage than the default branch, which $service reads as a drop. To carry the skipped tests' coverage forward, see https://github.com/FalkorDB/auryn-test-impact/blob/main/docs/coverage-gates.md"
+}
