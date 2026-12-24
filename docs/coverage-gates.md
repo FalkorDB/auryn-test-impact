@@ -19,6 +19,10 @@ run's notices and its summary.
 Upload a run of every test under one flag, and a selection under another. Codecov carries the
 first forward from the parent commit when a commit has no upload of its own under it.
 
+Auryn's own CI is set up this way: [`codecov.yml`](https://github.com/FalkorDB/Auryn/blob/main/codecov.yml),
+the selected run in [`test-impact.yml`](https://github.com/FalkorDB/Auryn/blob/main/.github/workflows/test-impact.yml)
+and the full one in [`tests.yml`](https://github.com/FalkorDB/Auryn/blob/main/.github/workflows/tests.yml).
+
 **`codecov.yml`:**
 
 ```yaml
@@ -31,11 +35,25 @@ flag_management:
 **The upload step,** after the tests:
 
 ```yaml
-      - uses: codecov/codecov-action@v5
+      - uses: codecov/codecov-action@v7
+        if: hashFiles('coverage.xml') != ''
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          disable_search: true
           flags: tests${{ steps.auryn.outputs.run-all == 'false' && '-selected' || '' }}
 ```
+
+- **`files` and `disable_search`:** name your report. Without them Codecov searches the
+  repository, and uploads any coverage-format file it finds, test fixtures included.
+- **`if: hashFiles(...)`:** a pull request that selects no tests writes no report, so there is
+  nothing to upload.
+- **No token secret?** Use OIDC: `use_oidc: true` instead of `token`, and `id-token: write` in the
+  job's `permissions`. If another workflow calls this one (a release workflow running the test
+  suite, say), the calling job must grant `id-token: write` too: a called workflow gets no more
+  than its caller grants.
+- **Tests run in several commands** (`xargs` splitting a long selection, or one command per
+  suite): make them add to one report, not overwrite it. With pytest-cov, `--cov-append`.
 
 - **Pushes to your default branch** run every test and upload under `tests`: each commit there
   keeps a full report to carry forward.
@@ -53,6 +71,18 @@ flag_management:
 
 **Leave the project threshold at 1% or more.** When Codecov hasn't finished processing the parent
 commit's uploads, a pull request carries part of them, and shows a small drop (−0.8% on FalkorDB).
+
+```yaml
+coverage:
+  status:
+    project:
+      default:
+        threshold: 1%
+```
+
+**What carrying forward can't see:** a pull request that edits a test so it stops running some
+code keeps that code's coverage from the base commit. The drop shows on the next full run on your
+default branch, not on the pull request.
 
 ## Coveralls
 
