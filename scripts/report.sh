@@ -8,6 +8,8 @@
 #   all       true when the whole suite runs; why = the reason
 #   selected, total   the two counts (empty when there is no coverage to count from)
 #   run_url   the run's page, whose summary holds the full report
+# report() also reads EVENT and COMMENT: only a pull request gets the comment (a merge queue
+# group has no pull request of its own to comment on).
 
 COMMENT_MARKER='<!-- auryn-test-impact -->'
 
@@ -62,7 +64,7 @@ render_summary() {
   $all && return 0
   echo
   if ! jq -e '.tests | length > 0' <<<"$sel" >/dev/null; then
-    echo "No test runs the code this pull request changes."
+    echo "No test runs the code this change touches."
     return 0
   fi
   # Why, grouped; the list itself folded and capped (a summary holds 1 MiB at most).
@@ -78,6 +80,11 @@ render_summary() {
   jq -r '.tests | to_entries | .[:500][] | "- `\(.key)`: \(.value | join("; "))"' <<<"$sel"
   jq -r '.tests | length | if . > 500 then "- … and \(. - 500) more (all of them are in the step log)" else empty end' <<<"$sel"
   echo "</details>"
+}
+
+report() {  # the step summary (in full), and on a pull request the comment, if asked for
+  render_summary >> "$GITHUB_STEP_SUMMARY"
+  if [ "${EVENT:-}" = pull_request ] && [ "${COMMENT:-false}" = true ]; then post_comment "$(render_comment)"; fi
 }
 
 # The sticky comment: a few lines, the numbers only. Its last line (the link) changes every run;

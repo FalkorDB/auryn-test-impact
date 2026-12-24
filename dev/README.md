@@ -16,6 +16,7 @@ dev/act.sh push [project]      # push to main: update main's graph and its cover
 dev/act.sh pr-open [project]   # PR #1 opened: copy main's graph, move it to the PR, select tests
 dev/act.sh pr-sync [project]   # another push to the PR
 dev/act.sh pr-close [project]  # PR closed: delete its graph
+dev/act.sh merge-group [project]  # PR in a merge queue: select tests for the queue's commit, no comment
 dev/down.sh                # remove the dev FalkorDB
 ```
 
