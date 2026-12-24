@@ -59,7 +59,11 @@ pr_graph="${main_graph}__pr-${PR}"
 # A merge queue group's copy is deleted once its tests are selected (no later run reuses it); the
 # hour's expiry only cleans up after a run that dies first.
 graph_ttl=$TTL
-if [ "$EVENT" = merge_group ]; then pr_graph="${main_graph}__mq-${GITHUB_SHA}"; graph_ttl=1h; fi
+# one per invocation: two jobs (or workflows) selecting for the same group must not delete each other's
+if [ "$EVENT" = merge_group ]; then
+  pr_graph="${main_graph}__mq-${GITHUB_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')"
+  graph_ttl=1h
+fi
 $embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"
 exists() { auryn graph info "$1" >/dev/null 2>&1; }

@@ -13,7 +13,7 @@ runners. Add the host as a repository variable and the password as a secret:
 ```
 
 The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
-deleted when it closes; a merge queue group gets `<graph>__mq-<commit>`, deleted once its
+deleted when it closes; a merge queue group gets `<graph>__mq-<commit>-<run>`, deleted once its
 tests are selected (or an hour later, if the run dies first). Pull requests from forks get no secrets, so they can't reach a
 password-protected instance (they run the whole suite).
 

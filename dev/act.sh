@@ -76,9 +76,11 @@ act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
   "$@" || rc=$?
 # a merge queue group's server graph is deleted once its tests are selected
 if [ "$rc" = 0 ] && [ "$kind" = merge-group ] && [ "${DEV_BACKEND:-embedded}" = server ]; then
-  g="dev__${project}__mq-$(sha HEAD)"
-  if grep -qxF "$g" <<<"$(docker exec auryn-dev-falkordb redis-cli GRAPH.LIST)"; then
-    echo "FAIL: $g is still there after the run" >&2; rc=1
-  else echo "ok   $g deleted after the run"; fi
+  g="dev__${project}__mq-$(sha HEAD)-"
+  if ! graphs=$(docker exec auryn-dev-falkordb redis-cli GRAPH.LIST); then
+    echo "FAIL: can't list the graphs to check" >&2; rc=1
+  elif grep -qF "$g" <<<"$graphs"; then
+    echo "FAIL: a ${g}* graph is still there after the run" >&2; rc=1
+  else echo "ok   ${g}* deleted after the run"; fi
 fi
 exit "$rc"

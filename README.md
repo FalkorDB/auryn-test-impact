@@ -206,8 +206,13 @@ A queue run selects tests like a pull request, for the queue's commit (the one `
 checks out) against the commit it was built on: every change the group adds. It reads the default
 branch's graph, saves none, and posts no comment (there's no pull request to post on); the run's
 summary page has the report. Pushes to the default branch still run the whole suite. With
-[your own FalkorDB](docs/own-falkordb.md), each group gets a copy, `<graph>__mq-<commit>`,
+[your own FalkorDB](docs/own-falkordb.md), each group gets a copy, `<graph>__mq-<commit>-<run>`,
 deleted once its tests are selected (or an hour later, if the run dies first).
+
+A queue run has the workflow's own token, as a push to the default branch does: the group holds code
+a maintainer has chosen to merge, and its tests run with the permissions you gave the job. If
+contributors' code reaches the queue before you'd trust it on a push, run the tests in a job of
+their own with `permissions: contents: read`, and keep the write scopes in the job that selects.
 
 Keep the quick start's concurrency group, `tests-${{ github.ref }}`: each queue group runs on its
 own `gh-readonly-queue/...` branch, so groups never wait on or cancel each other. A group shared by
