@@ -45,6 +45,7 @@ flag_management:
       # ...
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
+        continue-on-error: true   # the action failed: run every test (steps.auryn.outcome)
       # ... the tests, writing coverage.xml
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && hashFiles('coverage.xml') != '' }}
