@@ -65,11 +65,20 @@ if [ -f "$here/images/$project.Dockerfile" ]; then
   fi
 fi
 cd "$repo"
-exec act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
+rc=0
+act "$name" -e "$ev" -W "$here/workflows/$project.yml" \
   -P "ubuntu-latest=$image" --pull=false \
   --network auryn-dev \
   --container-options "-v $here/wheels:/auryn-wheels:ro -v $here/cache:/dev-cache" \
   $( [ "${DEV_BACKEND:-embedded}" = server ] && echo --var FALKORDB_HOST=falkordb ) --var AURYN_WHEELS=/auryn-wheels \
   --cache-server-path "$here/cache/actions" \
   --local-repository "FalkorDB/auryn-test-impact@v1=$root" \
-  "$@"
+  "$@" || rc=$?
+# a merge queue group's server graph is deleted once its tests are selected
+if [ "$rc" = 0 ] && [ "$kind" = merge-group ] && [ "${DEV_BACKEND:-embedded}" = server ]; then
+  g="dev__${project}__mq-$(sha HEAD)"
+  if grep -qxF "$g" <<<"$(docker exec auryn-dev-falkordb redis-cli GRAPH.LIST)"; then
+    echo "FAIL: $g is still there after the run" >&2; rc=1
+  else echo "ok   $g deleted after the run"; fi
+fi
+exit "$rc"

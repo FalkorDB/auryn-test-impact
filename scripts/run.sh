@@ -4,7 +4,8 @@
 #     to the default branch puts it back. A pull request (or a merge queue group) reads the default
 #     branch's newest graph and saves none: its next run starts from the newest again.
 #   a FalkorDB server (falkordb-host): the default branch's graph, and a copy per pull request,
-#     copied afresh on every run of it (and one per merge queue group, named after its commit).
+#     copied afresh on every run of it (and one per merge queue group, named after its commit,
+#     deleted once its tests are selected).
 # push to the default branch -> move the graph to the pushed commit; re-record the coverage of the
 #                               tests the push changed (all of them on a scheduled/manual run)
 # pull_request opened/synced -> move the default branch's graph to the PR's commit, select tests
@@ -55,8 +56,10 @@ PY
 
 main_graph="${GRAPH//\//__}"
 pr_graph="${main_graph}__pr-${PR}"
-# a merge queue group's copy, expiring after $TTL like a PR's
-[ "$EVENT" = merge_group ] && pr_graph="${main_graph}__mq-${GITHUB_SHA}"
+# A merge queue group's copy is deleted once its tests are selected (no later run reuses it); the
+# hour's expiry only cleans up after a run that dies first.
+graph_ttl=$TTL
+if [ "$EVENT" = merge_group ]; then pr_graph="${main_graph}__mq-${GITHUB_SHA}"; graph_ttl=1h; fi
 $embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"
 exists() { auryn graph info "$1" >/dev/null 2>&1; }
@@ -104,7 +107,7 @@ at_head() {  # $1 = graph
     if [ "$EVENT" != push ] && $embedded; then
       gone=true; return 0   # the cache holds no other graph for this run: the caller runs everything
     elif [ "$1" != "$main_graph" ] && exists "$main_graph"; then
-      auryn graph copy "$main_graph" "$1" --replace --expire "$TTL"
+      auryn graph copy "$main_graph" "$1" --replace --expire "$graph_ttl"
       at=$(synced "$1"); [ -z "$at" ] || fetch "$at" || auryn graph delete "$1" --missing-ok
     else
       auryn graph delete "$1" --missing-ok
@@ -203,15 +206,15 @@ case "$EVENT:$EVENT_ACTION" in
     # run of this PR may create it first then, and auryn refuses to overwrite it, which is fine.
     if ! $embedded && exists "$main_graph"; then
       if auryn graph copy --help 2>/dev/null | grep -q -- --replace; then
-        auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" --replace
+        auryn graph copy "$main_graph" "$pr_graph" --expire "$graph_ttl" --replace
       else
-        exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$TTL" || exists "$pr_graph"
+        exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$graph_ttl" || exists "$pr_graph"
       fi
     fi
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
       "the graph's commit is gone"
-    $embedded || auryn graph expire "$pr_graph" "$TTL"
+    $embedded || auryn graph expire "$pr_graph" "$graph_ttl"
     head=$(git rev-parse HEAD)
     if [ "$head" = "$PR_HEAD_SHA" ]; then
       # The workflow checked out the PR branch itself: its changes are those since it branched off.
@@ -230,6 +233,10 @@ case "$EVENT:$EVENT_ACTION" in
     fetch_covered "$pr_graph"
     sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json)
     echo "$sel"
+    if ! $embedded && [ "$EVENT" = merge_group ]; then  # selected: the group's copy is done with
+      auryn graph delete "$pr_graph" --missing-ok ||
+        echo "::notice::Couldn't delete $pr_graph; it expires in an hour."
+    fi
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
     all=false; why=""
     # A file that needs the whole suite may concern one job only (its lockfile): for the others,

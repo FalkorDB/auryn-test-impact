@@ -207,7 +207,7 @@ checks out) against the commit it was built on: every change the group adds. It 
 branch's graph, saves none, and posts no comment (there's no pull request to post on); the run's
 summary page has the report. Pushes to the default branch still run the whole suite. With
 [your own FalkorDB](docs/own-falkordb.md), each group gets a copy, `<graph>__mq-<commit>`,
-deleted after `pr-graph-ttl`.
+deleted once its tests are selected (or an hour later, if the run dies first).
 
 Keep the quick start's concurrency group, `tests-${{ github.ref }}`: each queue group runs on its
 own `gh-readonly-queue/...` branch, so groups never wait on or cancel each other. A group shared by
