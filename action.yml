@@ -61,6 +61,9 @@ outputs:
   tests-file:
     description: The same ids, one per line, in a file. For long lists, which would pass the system's limits as an environment variable or on a command line.
     value: ${{ steps.run.outputs.tests-file }}
+  durations-file:
+    description: On a pull request or merge queue group, a JSON file of {test id -> seconds}, the time the coverage recording measured for each selected test (every timed test when Auryn's own selection needs the whole suite; when the action turns a large selection into run-all, through run-all-above or the output size limit, the selected tests only). A test never timed is absent. An id is the whole test's, without a parameter case. For splitting the run across machines by time. Needs Auryn 1.9.3 or newer ({} before).
+    value: ${{ steps.run.outputs.durations-file }}
   run-all:
     description: "true when the change needs the whole suite."
     value: ${{ steps.run.outputs.run-all }}
