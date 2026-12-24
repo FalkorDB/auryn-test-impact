@@ -213,8 +213,11 @@ Keep the quick start's concurrency group, `tests-${{ github.ref }}`: each queue 
 own `gh-readonly-queue/...` branch, so groups never wait on or cancel each other. A group shared by
 queue runs (say, the workflow's name alone) would: GitHub keeps one pending run per group and
 cancels the one before, even without `cancel-in-progress`, and a cancelled check drops its group
-from the queue. In the [several test jobs](#recipes) recipe, run both jobs on `merge_group` too:
-`if: github.event_name == 'pull_request' || github.event_name == 'merge_group'`.
+from the queue. In the [several test jobs](#recipes) recipe, run both jobs on `merge_group` too,
+keeping the test job's `!cancelled()` (a failed selection must still run the whole suite):
+`if: github.event_name == 'pull_request' || github.event_name == 'merge_group'` for the selecting job,
+`if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}`
+for the test job.
 </details>
 
 <details><summary><b>Run everything on one pull request</b>, or turn the action off</summary>
