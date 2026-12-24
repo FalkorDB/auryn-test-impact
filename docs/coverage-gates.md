@@ -38,9 +38,14 @@ flag_management:
 
 ```yaml
   test:
-    # ... runs the action and the tests, writing coverage.xml
+    outputs:
+      run-all: ${{ steps.auryn.outputs.run-all }}
+      selected: ${{ steps.auryn.outputs.selected }}
     steps:
       # ...
+      - id: auryn
+        uses: FalkorDB/auryn-test-impact@v1
+      # ... the tests, writing coverage.xml
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && hashFiles('coverage.xml') != '' }}
         with:
@@ -69,8 +74,8 @@ flag_management:
           flags: tests${{ needs.test.outputs.run-all == 'false' && '-selected' || '' }}
 ```
 
-`run-all` and `selected` are the action's outputs, passed on as the test job's outputs. Pin the
-actions by commit SHA in your own workflow.
+A test run that wrote no report fails the upload job (no artifact to download): that is the
+point, a missing report should show. Pin the actions by commit SHA in your own workflow.
 
 - **A job of its own:** the job that can ask for an OIDC token runs no tests, so neither your
   tests nor their dependencies can get one. If another workflow calls this one (a release workflow
@@ -83,8 +88,9 @@ actions by commit SHA in your own workflow.
 - **Tests run in several commands** (`xargs` splitting a long selection, or one command per
   suite): make them add to one report, not overwrite it. With pytest-cov, `--cov-append`.
 - **Tests split across runners:** each runner keeps its own report (`coverage-1`, `coverage-2`,
-  ...), and the upload job downloads them all (`pattern: coverage-*`) and sends them as one upload
-  under the one flag. Check that every runner's report is there first, and fail if one is missing:
+  ...), and the upload job downloads them all (`pattern: coverage-*`, each into its own
+  directory) and sends them as one upload under the one flag, listing every file in `files`
+  (comma-separated: `find coverage -name coverage.xml | paste -sd,` in a step before). Check that every runner's report is there first, and fail if one is missing:
   part of a run uploaded under `tests` replaces the carried-forward coverage and shows a drop the
   pull request didn't cause.
 - **A merge queue:** upload on `merge_group` too, as for a pull request, if you will make Codecov's
@@ -97,8 +103,9 @@ actions by commit SHA in your own workflow.
 - **A selection** uploads under `tests-selected`. Codecov combines it with the `tests` coverage
   carried forward, so the project's coverage stays the default branch's, plus what the pull
   request changed.
-- **Patch coverage stays honest:** the action selects the tests that run the changed code, so
-  the changed lines are covered by tests that ran.
+- **Patch coverage stays honest:** the action selects the tests that ran the changed code on the
+  base commit, and `codecov/patch` checks which changed lines they actually covered: a new line no
+  test reaches shows as missed.
 - **A pull request that selects no tests** has nothing to upload, and Codecov then posts **no
   status** on it: it carries coverage forward only onto a commit that has an upload. So a Codecov
   status you make required blocks such a pull request. The workarounds don't help: an unforced
