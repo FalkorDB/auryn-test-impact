@@ -220,7 +220,10 @@ case "$EVENT:$EVENT_ACTION" in
       "the graph's commit is gone"
     $embedded || auryn graph expire "$pr_graph" "$graph_ttl"
     head=$(git rev-parse HEAD)
-    if [ "$head" = "$PR_HEAD_SHA" ]; then
+    if [ "$EVENT" = merge_group ]; then
+      # the queue's commit sits on the target branch's tip, which the event names: no history or API needed
+      base=$BASE_SHA
+    elif [ "$head" = "$PR_HEAD_SHA" ]; then
       # The workflow checked out the PR branch itself: its changes are those since it branched off.
       # git finds the merge base when the history is there; else GitHub's compare API does.
       # A merge queue group's commit (the checkout's default) is built on BASE_SHA: the merge base
