@@ -122,6 +122,7 @@ at_head() {  # $1 = graph
 }
 
 list="$RUNNER_TEMP/auryn-tests.txt"   # the selected test ids, one per line
+durations="$RUNNER_TEMP/auryn-durations.json"   # {test id: seconds}, as the coverage recording timed them
 big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of the known tests or more
   jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.tests | length) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
 }
@@ -195,6 +196,7 @@ case "$EVENT:$EVENT_ACTION" in
       echo "::notice title=Auryn test impact::${line//%/%25}"
       echo "::notice::$1"
       out run-all true; out tests ""; : > "$list"; out tests-file "$list"
+      echo "{}" > "$durations"; out durations-file "$durations"
       out selected ""; out total ""; out summary "$line"
       sel="" all=true why="$2" selected="" total="" detail="$1"
       report
@@ -269,6 +271,10 @@ case "$EVENT:$EVENT_ACTION" in
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
     out tests-file "$list"
+    # each selected test's recorded time (every timed test on a whole-suite run), for a workflow that
+    # splits the run across machines by time; {} from an Auryn without it (before 1.9.3)
+    jq '.durations // {}' <<<"$sel" > "$durations"
+    out durations-file "$durations"
     out scoped-run-all "$scoped_all"
     out scoped-tests-file "$scoped"
     # One line: the tests selected out of all the tests the coverage knows (the whole suite: all of them)

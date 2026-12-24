@@ -268,6 +268,7 @@ All inputs are optional.
 | `run-all` | `true` when the change needs the whole suite |
 | `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected or `run-all` is `true` |
 | `tests` | The same ids, space-separated (a long list doesn't fit an environment variable: use `tests-file`) |
+| `durations-file` | A JSON file of `{test id: seconds}`: the time the coverage recording measured for each selected test (every timed test on a whole-suite run). Tests never timed are absent. Use it to split a run across machines by time, or to decide whether extra machines are worth their startup (Auryn 1.9.3+) |
 | `run-all-files` | The changed files that need the whole suite, when that is why `run-all` is `true` (a lockfile, a build file) |
 | `scoped-tests-file`, `scoped-run-all` | The rest of the selection, for a job those files don't concern: in a workflow whose jobs each install from their own lockfile, only the job whose lockfile changed needs the whole suite |
 | `summary` | One line, e.g. `100/300 tests selected (66% not run)` or `300/300 tests selected (whole suite: pom.xml changed)` |
