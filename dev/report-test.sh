@@ -155,6 +155,19 @@ check "comment: and says why" has "$out" "moved past abc"
 check "comment: unreadable head: left alone" test "$(calls POST)$(calls PATCH)" = "00"
 check "comment: unreadable head: a notice" has "$out" "can't read the pull request's head"
 
+# report(): the step summary always; the comment on a pull request only, never on a merge queue group
+export GITHUB_STEP_SUMMARY="$fake/summary.md"
+echo '[]' > "$fake/comments.json"; : > "$GITHUB_STEP_SUMMARY"
+: > "$fake/log"; EVENT=merge_group COMMENT=true report >/dev/null
+check "merge group: the step summary written" has "$(cat "$GITHUB_STEP_SUMMARY")" "### Auryn test impact"
+check "merge group: no comment, no API call" test "$(wc -l < "$fake/log" | tr -d ' ')$(jq length "$fake/comments.json")" = "00"
+: > "$fake/log"; EVENT=push COMMENT=true report >/dev/null
+check "another event: no comment either" test "$(wc -l < "$fake/log" | tr -d ' ')" = 0
+: > "$fake/log"; EVENT=pull_request COMMENT=false report >/dev/null
+check "pull request, comment off: no comment" test "$(wc -l < "$fake/log" | tr -d ' ')" = 0
+: > "$fake/log"; EVENT=pull_request COMMENT=true report >/dev/null
+check "pull request: the comment posted" test "$(calls POST)$(jq length "$fake/comments.json")" = "11"
+
 # The coverage-gate note: once a repository uploads to Codecov or Coveralls and carries nothing forward
 repo=$(mktemp -d); mkdir -p "$repo/.github/workflows"
 check "gate: no coverage service: no note" test -z "$(coverage_gate_note "$repo")"

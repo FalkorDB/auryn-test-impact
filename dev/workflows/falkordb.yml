@@ -8,6 +8,7 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, closed]
+  merge_group:
 concurrency:
   group: tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -37,7 +38,7 @@ jobs:
           auryn-wheels: ${{ vars.AURYN_WHEELS }}
           runners: cargo   # the pytest flow tests need a running server
       - name: Run the selected tests
-        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.action != 'closed'
         env:
           TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
           ALL: ${{ steps.auryn.outputs.run-all }}

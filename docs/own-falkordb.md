@@ -13,7 +13,8 @@ runners. Add the host as a repository variable and the password as a secret:
 ```
 
 The default branch's graph is then `<graph>`, and each pull request gets a copy, `<graph>__pr-<n>`,
-deleted when it closes. Pull requests from forks get no secrets, so they can't reach a
+deleted when it closes; a merge queue group gets `<graph>__mq-<commit>`, deleted after
+`pr-graph-ttl`. Pull requests from forks get no secrets, so they can't reach a
 password-protected instance (they run the whole suite).
 
 <details><summary>Changing the installed language plugins</summary>

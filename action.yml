@@ -20,10 +20,10 @@ inputs:
     description: Connect over TLS.
     default: "false"
   graph:
-    description: The graph's name (and its cache key's). With a FalkorDB server, pull requests get <graph>__pr-<number>.
+    description: The graph's name (and its cache key's). With a FalkorDB server, pull requests get <graph>__pr-<number>, merge queue groups <graph>__mq-<commit>.
     default: ${{ github.repository }}
   pr-graph-ttl:
-    description: With a FalkorDB server, delete a pull request's graph this long after its last run (7d, 12h, seconds). The cache expires entries by itself.
+    description: With a FalkorDB server, delete a pull request's (or merge queue group's) graph this long after its last run (7d, 12h, seconds). The cache expires entries by itself.
     default: 7d
   default-branch:
     description: The branch whose graph pull requests start from.
@@ -77,13 +77,13 @@ outputs:
     description: The graph this run used.
     value: ${{ steps.run.outputs.graph }}
   selected:
-    description: On a pull request, the number of tests to run (all of them when run-all is true).
+    description: On a pull request or merge queue group, the number of tests to run (all of them when run-all is true).
     value: ${{ steps.run.outputs.selected }}
   total:
-    description: On a pull request, the number of tests the recorded coverage knows.
+    description: On a pull request or merge queue group, the number of tests the recorded coverage knows.
     value: ${{ steps.run.outputs.total }}
   summary:
-    description: 'On a pull request, one line: "100/300 tests selected (66% not run)", or "300/300 tests selected (whole suite: why)".'
+    description: 'On a pull request or merge queue group, one line: "100/300 tests selected (66% not run)", or "300/300 tests selected (whole suite: why)".'
     value: ${{ steps.run.outputs.summary }}
 runs:
   using: composite
@@ -111,7 +111,9 @@ runs:
     # scope first, so a graph a pull request saved would hide every coverage recording the default
     # branch made after it (its tests' "failed last run" flags too). The un-marked prefix, which
     # graphs saved before 1.3.1 carry, is a fallback for those runs only: a pull request's scope may
-    # still hold one of its own. The number after
+    # still hold one of its own. A merge queue group (merge_group) reads like a pull request: GitHub
+    # lets it restore the default branch's entries, it saves none, and it needs no fallback, which
+    # could only hand it a graph older than every "-b-" one. The number after
     # auryn-graph- goes up when an older Auryn's graphs must not be reused (2: graphs recorded by
     # Auryn 1.2.1 or earlier flag every function with a multi-line Python signature as code every
     # test depends on, and keep those flags; 3: graphs from the full install keep the nodes of plugins
@@ -126,7 +128,7 @@ runs:
         key: auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: |
           auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-
-          ${{ !startsWith(github.event_name, 'pull_request') && format('auryn-graph-3-{0}-{1}-', inputs.graph, steps.install.outputs.plugins) || '' }}
+          ${{ !startsWith(github.event_name, 'pull_request') && github.event_name != 'merge_group' && format('auryn-graph-3-{0}-{1}-', inputs.graph, steps.install.outputs.plugins) || '' }}
     - name: Select tests
       id: run
       shell: bash
@@ -145,11 +147,14 @@ runs:
         EVENT: ${{ github.event_name }}
         EVENT_ACTION: ${{ github.event.action }}
         PR: ${{ github.event.pull_request.number }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # a merge queue group: its commit (the checkout's), on top of the commit it was built on
+        BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         TOKEN: ${{ inputs.github-token }}
         COMMENT: ${{ inputs.comment }}
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
+    # Only pushes and scheduled/manual runs on the default branch save (run.sh's keep()): never a
+    # pull request or a merge queue group.
     - name: Save the graph
       if: steps.run.outputs.save == 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0

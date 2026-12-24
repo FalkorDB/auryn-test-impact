@@ -4,12 +4,13 @@
 #   dev/act.sh pr-open  [project]   PR #1 (feature -> main) opened
 #   dev/act.sh pr-sync  [project]   a new push to PR #1 (a real project: the next upstream commit)
 #   dev/act.sh pr-close [project]   PR #1 closed (deletes its graph)
+#   dev/act.sh merge-group [project]  PR #1 in a merge queue: the queue's merge of feature into main
 # project: sample (default), zap, networkx. Extra arguments go to act (e.g. -v).
 # DEV_BACKEND=server uses the dev FalkorDB container; the default is the embedded FalkorDB, its
 # graph kept in act's local Actions cache (dev/cache/actions).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(dirname "$here")"
-kind="${1:?push|pr-open|pr-sync|pr-close}"; shift
+kind="${1:?push|pr-open|pr-sync|pr-close|merge-group}"; shift
 project=sample
 if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then project="$1"; shift; fi
 repo="$here/work/$project"; ev="$here/work/$project.event.json"
@@ -36,6 +37,19 @@ case "$kind" in
  "pull_request":{"number":1,"merged":false,
    "head":{"ref":"feature","sha":"$(sha feature)"},
    "base":{"ref":"main","sha":"$(sha main)","repo":$repojson}}}
+J
+    ;;
+  merge-group)
+    # As GitHub builds it: feature merged into main's tip, on a gh-readonly-queue branch (a merge
+    # commit even when it could fast-forward); act takes GITHUB_REF and GITHUB_SHA from the checkout.
+    q="gh-readonly-queue/main/pr-1-$(sha feature)"
+    git -C "$repo" checkout -q -B "$q" main
+    git -C "$repo" merge -q --no-ff --no-edit feature
+    name=merge_group
+    cat > "$ev" <<J
+{"action":"checks_requested","repository":$repojson,
+ "merge_group":{"head_sha":"$(sha HEAD)","head_ref":"refs/heads/$q",
+   "base_sha":"$(sha main)","base_ref":"refs/heads/main"}}
 J
     ;;
   *) echo "unknown event $kind" >&2; exit 2 ;;

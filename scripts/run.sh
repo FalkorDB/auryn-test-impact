@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # The flow, per event. Two homes for the graph:
 #   embedded (default): a FalkorDB in this job; the graph comes from the Actions cache, and a push
-#     to the default branch puts it back. A pull request reads the default branch's newest graph
-#     and saves none: its next run starts from the newest again.
+#     to the default branch puts it back. A pull request (or a merge queue group) reads the default
+#     branch's newest graph and saves none: its next run starts from the newest again.
 #   a FalkorDB server (falkordb-host): the default branch's graph, and a copy per pull request,
-#     copied afresh on every run of it.
+#     copied afresh on every run of it (and one per merge queue group, named after its commit).
 # push to the default branch -> move the graph to the pushed commit; re-record the coverage of the
 #                               tests the push changed (all of them on a scheduled/manual run)
 # pull_request opened/synced -> move the default branch's graph to the PR's commit, select tests
 #                               (embedded: not saved; the next run starts from the newest again)
+# merge_group                -> as a pull request, for the queue's commit (GITHUB_SHA, merge_group's
+#                               head_sha) against the commit it was built on (base_sha): no PR
+#                               comment (the step summary only), and the graph is never saved
 # pull_request closed        -> server: delete the PR's graph (embedded: tidy.sh drops its entries)
 set -euo pipefail
 
@@ -52,6 +55,8 @@ PY
 
 main_graph="${GRAPH//\//__}"
 pr_graph="${main_graph}__pr-${PR}"
+# a merge queue group's copy, expiring after $TTL like a PR's
+[ "$EVENT" = merge_group ] && pr_graph="${main_graph}__mq-${GITHUB_SHA}"
 $embedded && pr_graph="$main_graph"   # the cache keeps them apart
 project="$(basename "$GITHUB_REPOSITORY")"
 exists() { auryn graph info "$1" >/dev/null 2>&1; }
@@ -175,13 +180,9 @@ case "$EVENT:$EVENT_ACTION" in
   pull_request:closed|pull_request_target:closed)
     auryn graph delete "$pr_graph" --missing-ok
     ;;
-  pull_request:*)
+  pull_request:*|merge_group:*)   # report() (report.sh) comments on a pull request only
     out graph "$pr_graph"
     run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-    report() {  # the step summary (in full), and the PR comment if asked for
-      render_summary >> "$GITHUB_STEP_SUMMARY"
-      if [ "${COMMENT:-false}" = true ]; then post_comment "$(render_comment)"; fi
-    }
     everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
       local line; line=$(oneline "all tests selected (whole suite: $2)")   # no coverage: no count of the tests either
       echo "::notice title=Auryn test impact::${line//%/%25}"
@@ -215,6 +216,8 @@ case "$EVENT:$EVENT_ACTION" in
     if [ "$head" = "$PR_HEAD_SHA" ]; then
       # The workflow checked out the PR branch itself: its changes are those since it branched off.
       # git finds the merge base when the history is there; else GitHub's compare API does.
+      # A merge queue group's commit (the checkout's default) is built on BASE_SHA: the merge base
+      # is BASE_SHA itself, and the changes are what the group adds on top of it.
       base=$(git merge-base "$BASE_SHA" HEAD 2>/dev/null || curl -fsS -H "Authorization: Bearer $TOKEN" \
         "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$head" | jq -r .merge_base_commit.sha)
     else

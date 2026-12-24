@@ -62,6 +62,7 @@ permissions:
 
 concurrency:                                  # ← pushes take turns (they update the graph); a new
                                               #   push to a pull request cancels its outdated run
+                                              #   (merge queue groups: see Recipes)
   group: tests-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
@@ -187,6 +188,33 @@ jobs:
 
 Pushes to your default branch, which record coverage, still need a job like the quick start's. Job outputs
 are limited to 1 MB in all; for a larger selection, run the tests in the job that selects them.
+</details>
+
+<details><summary><b>Merge queue</b>: select tests for each queued group too</summary>
+
+Add `merge_group:` to the workflow's triggers; the quick start's steps need nothing else.
+
+```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:                                # ← a run for each group the queue tests
+```
+
+A queue run selects tests like a pull request, for the queue's commit (the one `actions/checkout`
+checks out) against the commit it was built on: every change the group adds. It reads the default
+branch's graph, saves none, and posts no comment (there's no pull request to post on); the run's
+summary page has the report. Pushes to the default branch still run the whole suite. With
+[your own FalkorDB](docs/own-falkordb.md), each group gets a copy, `<graph>__mq-<commit>`,
+deleted after `pr-graph-ttl`.
+
+Keep the quick start's concurrency group, `tests-${{ github.ref }}`: each queue group runs on its
+own `gh-readonly-queue/...` branch, so groups never wait on or cancel each other. A group shared by
+queue runs (say, the workflow's name alone) would: GitHub keeps one pending run per group and
+cancels the one before, even without `cancel-in-progress`, and a cancelled check drops its group
+from the queue. In the [several test jobs](#recipes) recipe, run both jobs on `merge_group` too:
+`if: github.event_name == 'pull_request' || github.event_name == 'merge_group'`.
 </details>
 
 <details><summary><b>Run everything on one pull request</b>, or turn the action off</summary>
