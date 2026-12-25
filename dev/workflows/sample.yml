@@ -34,5 +34,5 @@ jobs:
           ALL: ${{ steps.auryn.outputs.run-all }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -s "$FILES" ]; then PYTHONPATH="$SELECT" xargs -r -d '\n' -a "$FILES" pytest -p auryn_select -v
+          elif [ -s "$FILES" ]; then PYTHONPATH="$SELECT" pytest -p auryn_select -v
           else echo "No tests affected."; fi

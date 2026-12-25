@@ -241,8 +241,8 @@ case "$EVENT:$EVENT_ACTION" in
     fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule
     fetch_covered "$pr_graph"
-    # The pytest selection plugin (Auryn 1.9.7+): a job runs the selected test files with it, and it
-    # keeps only the selected tests, so a module skipped at import there doesn't stop pytest
+    # The pytest selection plugin (Auryn 1.9.7+): a job's pytest collects only the selected files with
+    # it and runs only the selected tests, so a module skipped at import there doesn't stop pytest
     plugin=(); case "$(auryn tests-for --help 2>/dev/null || true)" in
       *--pytest-plugin*) plugin=(--pytest-plugin "$plugin_dir") ;; esac
     sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"})
