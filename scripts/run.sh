@@ -276,7 +276,7 @@ case "$EVENT:$EVENT_ACTION" in
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
     out tests-file "$list"
-    if [ -f "$plugin_dir/auryn_select.py" ]; then  # the plugin's lists: this run's final selection
+    if ! $all && [ -f "$plugin_dir/auryn_select.py" ]; then  # the plugin's lists: this run's final selection
       cp "$list" "$plugin_dir/auryn_tests.txt"
       "$RUNNER_TEMP/auryn-venv/bin/python" "$plugin_dir/auryn_select.py" --files "$list" > "$plugin_dir/auryn_test_files.txt"
       out pytest-plugin-dir "$plugin_dir"

@@ -82,7 +82,8 @@ jobs:
 
       - name: Run the tests                   # ← was: pytest
         env:
-          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}
+          # no plugin (a failure, or Auryn before 1.9.7): run every test
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' || steps.auryn.outputs.pytest-plugin-dir == '' }}
           SELECT: ${{ steps.auryn.outputs.pytest-plugin-dir }}
           FILES: ${{ steps.auryn.outputs.test-files-file }}
         run: |
@@ -335,7 +336,7 @@ All inputs are optional.
 | `run-all` | `true` when the change needs the whole suite |
 | `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected or `run-all` is `true` |
 | `tests` | The same ids, space-separated (a long list doesn't fit an environment variable: use `tests-file`) |
-| `pytest-plugin-dir` | A folder with a pytest plugin, `auryn_select.py` (standard library only, pytest 7+), and the selection: with `PYTHONPATH=<folder> pytest -p auryn_select`, pytest collects only the selected test files and runs only the selected tests. A module skipped at import in the job is reported as skipped, and exit code 5 (every selected test deselected or skipped) becomes 0. Empty when the whole suite runs without a selection (Auryn 1.9.7+) |
+| `pytest-plugin-dir` | A folder with a pytest plugin, `auryn_select.py` (standard library only, pytest 7+), and the selection: with `PYTHONPATH=<folder> pytest -p auryn_select`, pytest collects only the selected test files and runs only the selected tests. A module skipped at import in the job is reported as skipped, and exit code 5 (every selected test deselected or skipped) becomes 0. Empty when `run-all` is `true`, and before Auryn 1.9.7: run every test then |
 | `test-files-file` | The selection's Python test files, one per line (empty: no pytest test to run) |
 | `durations-file` | A JSON file of `{test id: seconds}`: the time the coverage recording measured for each selected test (every timed test when Auryn needs the whole suite; when `run-all-above` or the size limit turns a large selection into a whole-suite run, the selected tests only, so size the rest with a typical time). Tests never timed are absent. Use it to split a run across machines by time, or to decide whether extra machines are worth their startup (Auryn 1.9.3+) |
 | `run-all-files` | The changed files that need the whole suite, when that is why `run-all` is `true` (a lockfile, a build file) |
