@@ -274,7 +274,8 @@ jobs:
 nothing out. The fork's run can upload anything, so the `comment` step treats the upload as data: it
 finds the pull request from the run's own branch and commit (one that has moved on since gets
 nothing), refuses an upload that names another pull request, holds anything but the comment, or
-links anywhere but that run, and then updates the one comment in place, as the action does. Same-repository
+links anywhere but that run, and then updates the one comment in place, as the action does. Its
+numbers are the fork's run's own (that run ran the fork's workflow); the link always opens that run. Same-repository
 pull requests keep getting their comment from the action itself; the second workflow finds nothing to do.
 </details>
 
@@ -294,7 +295,7 @@ All inputs are optional.
 | Input | Default | |
 |---|---|---|
 | `comment` | `true` | Keep one short comment on the pull request with the numbers. Needs `pull-requests: write`; without it, the run only notes that it couldn't comment |
-| `comment-artifact` | `false` | When the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
+| `comment-artifact` | `false` | With `comment` on: when the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
 | `runners` | detected | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `languages` | detected | Auryn language plugins to install, e.g. `typescript` or `python rust` |

@@ -84,17 +84,19 @@ $match || refuse "the artifact names pull request #$pr, but run $run_id was for 
 # changed file's name only inside a code span, where Markdown is inert), then blank lines, the
 # uncovered-functions count, and the link, which must be the triggering run's. No other text.
 num='[0-9]{1,3}(,[0-9]{3})*' span='`[^`]*`'
-headline_re="^\*\*Auryn test impact:\*\* (All tests selected \(whole suite: $span\)|$num tests selected \(no test coverage recorded yet\)|$num / $num tests selected( \(whole suite: $span\)?)?)$"
-n=0
+headline_re="^\*\*Auryn test impact:\*\* (All tests selected \(whole suite: $span\)?|$num tests selected \(no test coverage recorded yet\)|$num / $num tests selected( \(whole suite: $span\)?)?)$"
+n=0 link=0
 while IFS= read -r line; do
   n=$((n + 1))
   case $n in
     1) [ "$line" = "$COMMENT_MARKER" ] || refuse "the comment doesn't start with the marker." ;;
     2) [[ ${#line} -le 400 && "$line" =~ $headline_re ]] || refuse "line 2 isn't the comment's headline." ;;
-    *) [ -z "$line" ] || [[ "$line" =~ ^[0-9]{1,9}\ changed\ functions?\ run\ by\ no\ known\ test\.$ ]] ||
-         [ "$line" = "[Details →]($run_url)" ] || refuse "line $n isn't part of the comment (a link must be to run $run_id)." ;;
+    *) [ "$link" = 0 ] || refuse "line $n follows the link, the comment's last line."
+       if [ "$line" = "[Details →]($run_url)" ]; then link=1
+       else [ -z "$line" ] || [[ "$line" =~ ^[0-9]{1,9}\ changed\ functions?\ run\ by\ no\ known\ test\.$ ]] ||
+         refuse "line $n isn't part of the comment (a link must be to run $run_id)."; fi ;;
   esac
 done <<<"$body"
-[ "$n" -ge 2 ] || refuse "the comment is empty."
+[ "$link" = 1 ] || refuse "the comment doesn't end with the link to run $run_id."
 
 PR=$pr PR_HEAD_SHA=$sha post_comment "$body"

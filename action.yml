@@ -169,7 +169,7 @@ runs:
     # workflow_run workflow (README: comments on fork pull requests). Never fails the job: an
     # artifact backend the runner lacks (an older GitHub Enterprise Server) costs only the comment.
     - name: Pass the comment on
-      if: inputs.comment-artifact == 'true' && steps.run.outputs.comment-posted == 'false'
+      if: inputs.comment != 'false' && inputs.comment-artifact == 'true' && steps.run.outputs.comment-posted == 'false'
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:

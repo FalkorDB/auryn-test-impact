@@ -134,6 +134,16 @@ for h in "1,240 / 31,000 tests selected" "All tests selected (whole suite: \`no 
   check "the renderer's headlines: accepted ($h)" test "$st|$(jq -r '.[1].body' "$fake/comments.json" | sed -n 2p)" = "0|**Auryn test impact:** $h"
 done
 
+artifact "$COMMENT_MARKER
+**Auryn test impact:** 1 / 2 tests selected" 5
+out=$(run) && st=0 || st=$?
+check "no link to the run: refused" test "$st|$(calls POST)$(calls PATCH)" = "1|00"
+artifact "$(body "1 / 2 tests selected" 43)
+
+1 changed function run by no known test." 5
+out=$(run) && st=0 || st=$?
+check "a line after the link: refused" test "$st|$(calls POST)$(calls PATCH)" = "1|00"
+
 # whatever render_comment writes passes (the two must not drift apart)
 run_url="https://github.example/o/r/actions/runs/43"
 renders() {  # sel all why selected total
@@ -147,6 +157,7 @@ renders '{"tests": {}, "uncovered": ["a"]}' false "" 1 2
 renders '{"tests": {}}' true "pom.xml changed" 9 9
 renders "" true "no coverage recorded yet" "" ""
 renders '{"tests": {}}' false "" 0 0
+renders "" true "$(printf 'build/file-%03d.gradle, ' $(seq 60)) changed" "" ""   # no coverage, cut too
 renders '{"tests": {}}' true "$(printf 'build/file-%03d.gradle, ' $(seq 60)) changed" 9 9   # cut at 300 characters
 
 artifact "hello
