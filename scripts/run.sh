@@ -123,6 +123,7 @@ at_head() {  # $1 = graph
 
 list="$RUNNER_TEMP/auryn-tests.txt"   # the selected test ids, one per line
 durations="$RUNNER_TEMP/auryn-durations.json"   # {test id: seconds}, as the coverage recording timed them
+plugin_dir="$RUNNER_TEMP/auryn-pytest"   # tests-for --pytest-plugin: auryn_select.py and its lists
 big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of the known tests or more
   jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.tests | length) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
 }
@@ -240,7 +241,11 @@ case "$EVENT:$EVENT_ACTION" in
     fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule
     fetch_covered "$pr_graph"
-    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json)
+    # The pytest selection plugin (Auryn 1.9.7+): a job's pytest collects only the selected files with
+    # it and runs only the selected tests, so a module skipped at import there doesn't stop pytest
+    plugin=(); case "$(auryn tests-for --help 2>/dev/null || true)" in
+      *--pytest-plugin*) plugin=(--pytest-plugin "$plugin_dir") ;; esac
+    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"})
     echo "$sel"
     if ! $embedded && [ "$EVENT" = merge_group ]; then  # selected: the group's copy is done with
       auryn graph delete "$pr_graph" --missing-ok ||
@@ -271,6 +276,12 @@ case "$EVENT:$EVENT_ACTION" in
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
     out tests-file "$list"
+    if ! $all && [ -f "$plugin_dir/auryn_select.py" ]; then  # the plugin's lists: this run's final selection
+      cp "$list" "$plugin_dir/auryn_tests.txt"
+      "$RUNNER_TEMP/auryn-venv/bin/python" "$plugin_dir/auryn_select.py" --files "$list" > "$plugin_dir/auryn_test_files.txt"
+      out pytest-plugin-dir "$plugin_dir"
+      out test-files-file "$plugin_dir/auryn_test_files.txt"
+    fi
     # each selected test's recorded time (every timed test on a whole-suite run), for a workflow that
     # splits the run across machines by time; {} from an Auryn without it (before 1.9.3)
     jq '.durations // {}' <<<"$sel" > "$durations"

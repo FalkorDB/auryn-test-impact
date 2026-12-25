@@ -29,9 +29,9 @@ jobs:
       - name: Run the selected tests
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.action != 'closed'
         env:
-          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
-          ALL: ${{ steps.auryn.outputs.run-all }}
+          SELECT: ${{ steps.auryn.outputs.pytest-plugin-dir }}
+          ALL: ${{ steps.auryn.outputs.run-all != 'false' || steps.auryn.outputs.pytest-plugin-dir == '' }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -s "$TESTS_FILE" ]; then xargs -r -a "$TESTS_FILE" pytest
+          elif [ -s "$SELECT/auryn_tests.txt" ]; then PYTHONPATH="$SELECT${PYTHONPATH:+:$PYTHONPATH}" pytest -p auryn_select -v
           else echo "No tests affected."; fi
