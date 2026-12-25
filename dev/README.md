@@ -40,6 +40,9 @@ Projects, each with its workflow in `dev/workflows/<project>.yml`:
 `auryn tests-for --json` output, and checks the sticky comment's post / update / leave-alone /
 no-access paths against a fake GitHub API. No Docker, network or Auryn needed; `--show` prints
 what it renders.
+`dev/comment-test.sh` checks the `comment` step (`scripts/comment.sh`), which posts a fork's pull
+request's comment from a `workflow_run` workflow, against the same kind of fake API: it posts, updates
+in place, skips a stale run, and refuses an upload that names another pull request or isn't the comment.
 `dev/install-test.sh` checks that the install ignores the checkout's own uv configuration (a pull
 request's `uv.toml` or `[tool.uv]` can't change where Auryn is installed from).
 `dev/fetch-test.sh` checks that a failed `git fetch` of a needed commit is retried (three tries)

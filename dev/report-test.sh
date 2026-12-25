@@ -105,7 +105,11 @@ me=${FAKE_LOGIN:-github-actions[bot]}
 case "$method:$url" in
   GET:*/pulls/*)
     if [ -n "${FAKE_PULL_CODE:-}" ]; then echo '{}' > "$o"; printf %s "$FAKE_PULL_CODE"; exit 0; fi
-    jq -n --arg h "${FAKE_HEAD:-abc}" '{head: {sha: $h}}' > "$o"; printf 200 ;;
+    h=${FAKE_HEAD:-abc}
+    if [ -n "${FAKE_HEAD_SEQ:-}" ]; then  # one head per read: a push between two reads
+      i=$(grep -c '/pulls/' "$FAKE/log"); set -- $FAKE_HEAD_SEQ; shift $((i - 1)); h=${1:-abc}
+    fi
+    jq -n --arg h "$h" '{head: {sha: $h}}' > "$o"; printf 200 ;;
   GET:*/user)
     if [ -n "${FAKE_LOGIN:-}" ]; then jq -n --arg l "$FAKE_LOGIN" '{login: $l}' > "$o"; printf 200
     else echo '{"message": "Resource not accessible by integration"}' > "$o"; printf 403; fi ;;
@@ -150,13 +154,18 @@ selected=3
 : > "$fake/log"; out=$(FAKE_HEAD=def post_comment "$(render_comment)")
 check "comment: an older commit's run leaves it alone" test "$(calls POST)$(calls PATCH)" = "00"
 check "comment: and says why" has "$out" "moved past abc"
+# a push while the comments are listed: the head checked again just before writing
+: > "$fake/log"; out=$(FAKE_HEAD_SEQ="abc def" post_comment "$(render_comment)")
+check "comment: a push during the listing: left alone" test "$(calls POST)$(calls PATCH)" = "00"
+check "comment: the head read twice" test "$(grep -c '/pulls/' "$fake/log")" = 2
 # the head can't be read (an API error, a timeout): unverified, so no comment
 : > "$fake/log"; out=$(FAKE_PULL_CODE=500 post_comment "$(render_comment)")
 check "comment: unreadable head: left alone" test "$(calls POST)$(calls PATCH)" = "00"
 check "comment: unreadable head: a notice" has "$out" "can't read the pull request's head"
 
 # report(): the step summary always; the comment on a pull request only, never on a merge queue group
-export GITHUB_STEP_SUMMARY="$fake/summary.md"
+export GITHUB_STEP_SUMMARY="$fake/summary.md" GITHUB_OUTPUT="$fake/output" RUNNER_TEMP="$fake/tmp"
+outputs() { cat "$GITHUB_OUTPUT"; }
 echo '[]' > "$fake/comments.json"; : > "$GITHUB_STEP_SUMMARY"
 : > "$fake/log"; EVENT=merge_group COMMENT=true report >/dev/null
 check "merge group: the step summary written" has "$(cat "$GITHUB_STEP_SUMMARY")" "### Auryn test impact"
@@ -165,8 +174,28 @@ check "merge group: no comment, no API call" test "$(wc -l < "$fake/log" | tr -d
 check "another event: no comment either" test "$(wc -l < "$fake/log" | tr -d ' ')" = 0
 : > "$fake/log"; EVENT=pull_request COMMENT=false report >/dev/null
 check "pull request, comment off: no comment" test "$(wc -l < "$fake/log" | tr -d ' ')" = 0
-: > "$fake/log"; EVENT=pull_request COMMENT=true report >/dev/null
+: > "$fake/log"; : > "$GITHUB_OUTPUT"; EVENT=pull_request COMMENT=true report >/dev/null
 check "pull request: the comment posted" test "$(calls POST)$(jq length "$fake/comments.json")" = "11"
+check "pull request: comment-posted true" has "$(outputs)" "comment-posted=true"
+check "pull request: comment-file output" has "$(outputs)" "comment-file=$RUNNER_TEMP/auryn-test-impact-comment/comment.md"
+check "comment-file: the posted body" test "$(cat "$RUNNER_TEMP/auryn-test-impact-comment/comment.md")" = "$(jq -r '.[0].body' "$fake/comments.json")"
+check "comment-file: the pr beside it" test "$(cat "$RUNNER_TEMP/auryn-test-impact-comment/pr")" = 5
+: > "$GITHUB_OUTPUT"; EVENT=pull_request COMMENT=true report >/dev/null
+check "pull request, unchanged: comment-posted true" has "$(outputs)" "comment-posted=true"
+selected=4
+: > "$GITHUB_OUTPUT"; out=$(FAKE_WRITE_CODE=403 EVENT=pull_request COMMENT=true report)
+check "fork pull request: comment-posted false" has "$(outputs)" "comment-posted=false"
+check "fork pull request: the file still written" has "$(cat "$RUNNER_TEMP/auryn-test-impact-comment/comment.md")" "4 / 300 tests selected"
+: > "$fake/log"; : > "$GITHUB_OUTPUT"; EVENT=pull_request COMMENT=false report >/dev/null
+check "comment off: the file written, nothing posted" test "$(wc -l < "$fake/log" | tr -d ' ')|$(grep -c 'comment-file=' "$GITHUB_OUTPUT")" = "0|1"
+check "comment off: comment-posted false" has "$(outputs)" "comment-posted=false"
+: > "$GITHUB_OUTPUT"; EVENT=merge_group COMMENT=true report >/dev/null
+check "merge group: no comment outputs" test ! -s "$GITHUB_OUTPUT"
+# a changed file's name with a newline: the headline stays one line
+sel="" all=true why=$'a\nb changed' selected="" total=""
+check "comment: the headline one line" test "$(render_comment | grep -c .)" -eq 3
+sel='{"tests": {"t/a.py::test_1": ["covers f"]}, "run_all": [], "uncovered": [], "known_tests": 300}'
+all=false why="" selected=1 total=300
 
 # The coverage-gate note: once a repository uploads to Codecov or Coveralls and carries nothing forward
 repo=$(mktemp -d); mkdir -p "$repo/.github/workflows"

@@ -62,7 +62,7 @@ flag_management:
       contents: read
       id-token: write   # OIDC: no token secret
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: coverage

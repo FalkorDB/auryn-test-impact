@@ -49,8 +49,11 @@ inputs:
       Empty = the ones for the file types in the repository. Only the code tests run matters.
     default: ""
   comment:
-    description: "On a pull request, keep one short comment with the numbers (tests selected, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it. \"false\" turns it off."
+    description: "On a pull request, keep one short comment with the numbers (tests selected, changed code no test runs) and a link to the full report, updated in place. Needs 'pull-requests: write'; without it (a fork's pull request) the job only notes it (comment-artifact passes it on to a workflow that can post it). \"false\" turns it off."
     default: "true"
+  comment-artifact:
+    description: "On a pull request whose comment the run couldn't post (a fork's, whose token is read-only), upload it, with the pull request's number, as the artifact auryn-test-impact-comment, for the comment action (FalkorDB/auryn-test-impact/comment) to post from a workflow_run workflow, which can write. See the README's recipe."
+    default: "false"
   auryn-wheels:
     description: Development only. A folder of Auryn wheels to install instead of PyPI.
     default: ""
@@ -88,6 +91,12 @@ outputs:
   summary:
     description: 'On a pull request or merge queue group, one line: "100/300 tests selected (66% not run)", or "300/300 tests selected (whole suite: why)".'
     value: ${{ steps.run.outputs.summary }}
+  comment-file:
+    description: On a pull request, a file holding the comment's Markdown, as posted (the `pr` file beside it holds the pull request's number). Written even when the comment isn't posted.
+    value: ${{ steps.run.outputs.comment-file }}
+  comment-posted:
+    description: On a pull request, true when its comment now shows this run's numbers (posted, updated, or already the same); false when it couldn't be posted (a read-only token, the pull request moved on) or comment is false.
+    value: ${{ steps.run.outputs.comment-posted }}
 runs:
   using: composite
   steps:
@@ -156,6 +165,19 @@ runs:
         TOKEN: ${{ inputs.github-token }}
         COMMENT: ${{ inputs.comment }}
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
+    # A fork's pull request: its token can't comment. The comment action posts this from a
+    # workflow_run workflow (README: comments on fork pull requests). Never fails the job: an
+    # artifact backend the runner lacks (an older GitHub Enterprise Server) costs only the comment.
+    - name: Pass the comment on
+      if: inputs.comment != 'false' && inputs.comment-artifact == 'true' && steps.run.outputs.comment-posted == 'false'
+      continue-on-error: true
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: auryn-test-impact-comment
+        path: ${{ runner.temp }}/auryn-test-impact-comment
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: ignore
     # Only pushes and scheduled/manual runs on the default branch save (run.sh's keep()): never a
     # pull request or a merge queue group.
     - name: Save the graph

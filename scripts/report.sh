@@ -8,8 +8,8 @@
 #   all       true when the whole suite runs; why = the reason
 #   selected, total   the two counts (empty when there is no coverage to count from)
 #   run_url   the run's page, whose summary holds the full report
-# report() also reads EVENT and COMMENT: only a pull request gets the comment (a merge queue
-# group has no pull request of its own to comment on).
+# report() also reads EVENT, COMMENT and PR, and writes GITHUB_OUTPUT: only a pull request gets
+# the comment (a merge queue group has no pull request of its own to comment on).
 
 COMMENT_MARKER='<!-- auryn-test-impact -->'
 
@@ -82,16 +82,30 @@ render_summary() {
   echo "</details>"
 }
 
-report() {  # the step summary (in full), and on a pull request the comment, if asked for
+# The step summary (in full); on a pull request, the comment, written to a file (the comment-file
+# output; with the pull request's number beside it, as `pr`) and posted, if asked for. A token that
+# can't write (a fork's pull request) leaves comment-posted false: a workflow_run workflow, which
+# has a write token, can post the file (comment/action.yml).
+report() {
   render_summary >> "$GITHUB_STEP_SUMMARY"
-  if [ "${EVENT:-}" = pull_request ] && [ "${COMMENT:-false}" = true ]; then post_comment "$(render_comment)"; fi
+  [ "${EVENT:-}" = pull_request ] || return 0
+  local dir="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/auryn-test-impact-comment" body
+  body=$(render_comment)
+  mkdir -p "$dir"
+  printf '%s\n' "$body" > "$dir/comment.md"
+  printf '%s\n' "$PR" > "$dir/pr"
+  echo "comment-file=$dir/comment.md" >> "$GITHUB_OUTPUT"
+  comment_posted=false
+  if [ "${COMMENT:-false}" = true ]; then post_comment "$body"; fi
+  echo "comment-posted=$comment_posted" >> "$GITHUB_OUTPUT"
 }
 
 # The sticky comment: a few lines, the numbers only. Its last line (the link) changes every run;
 # post_comment leaves the comment alone when the rest is unchanged.
 render_comment() {
   local head n
-  head=$(headline short)
+  # one line of printable text: a changed file's name may hold a newline or another control character
+  head=$(printf %s "$(headline short)" | LC_ALL=C tr '\001-\010\012-\037\177' ' ')
   [ ${#head} -le 300 ] || head="${head:0:296}...\`"   # a long list of changed build files (the span closed)
   echo "$COMMENT_MARKER"
   echo "**Auryn test impact:** $head"
@@ -107,7 +121,8 @@ render_comment() {
 # Post the comment, or update the one posted before: the token's own comment that starts with the
 # marker (anyone can paste the marker). Not from a run of an older commit (a rerun, a delayed run):
 # its numbers would replace the newer ones. Never fails the job: a token that can't write (a fork's
-# pull request) or an API that doesn't answer in time gets a notice.
+# pull request) or an API that doesn't answer in time gets a notice. Sets comment_posted=true when
+# the pull request's comment now holds $1 (posted, updated, or already the same).
 post_comment() {
   local body=$1 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" tmp code id="" old="" page=1 found me
   tmp=$(mktemp)
@@ -149,13 +164,22 @@ post_comment() {
   # updates it: its link is to this run's report, whose selection may differ (an edit notifies no one)
   if [ -n "$id" ] && [ "$old" = "$body" ]; then
     echo "The pull request's Auryn comment is up to date."
+    comment_posted=true
+    rm -f "$tmp"; return 0
+  fi
+  # the head once more, just before writing: listing the comments takes a while, and a push in that
+  # time makes this run's numbers old (GitHub has no conditional write; this narrows the window)
+  code=$(call GET "$api/pulls/$PR")
+  if [ "$code" != 200 ] || [ "$(jq -r '.head.sha // empty' "$tmp")" != "${PR_HEAD_SHA:-}" ]; then
+    echo "::notice::Auryn test impact: the pull request moved past ${PR_HEAD_SHA:-this run} (or its head can't be read); its comment is left to the newer run."
     rm -f "$tmp"; return 0
   fi
   local data; data=$(jq -n --arg b "$body" '{body: $b}')
   if [ -n "$id" ]; then code=$(call PATCH "$api/issues/comments/$id" "$data")
   else code=$(call POST "$api/issues/$PR/comments" "$data"); fi
   case "$code" in
-    200|201) if [ -n "$id" ]; then echo "Pull request comment updated."; else echo "Pull request comment posted."; fi ;;
+    200|201) comment_posted=true
+             if [ -n "$id" ]; then echo "Pull request comment updated."; else echo "Pull request comment posted."; fi ;;
     *) echo "::notice::Auryn test impact: can't write the pull request comment (HTTP $code: a fork's pull request, or no 'pull-requests: write'?)." ;;
   esac
   rm -f "$tmp"
