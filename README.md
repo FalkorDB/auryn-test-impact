@@ -83,13 +83,20 @@ jobs:
       - name: Run the tests                   # ← was: pytest
         env:
           ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}
-          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
+          SELECT: ${{ steps.auryn.outputs.pytest-plugin-dir }}
+          FILES: ${{ steps.auryn.outputs.test-files-file }}
         run: |
           if [ "$ALL" = true ]; then pytest
-          else xargs -r -d '\n' -a "$TESTS_FILE" pytest; fi
+          else PYTHONPATH="$SELECT" xargs -r -d '\n' -a "$FILES" pytest -p auryn_select; fi
 ```
 
 Pushes to your default branch still run every test; pull requests run only the ones they need.
+pytest gets the selected test **files**, and a small plugin the action writes (`auryn_select`,
+standard library only, nothing to install) keeps only the selected tests. A test module skipped at
+import in this job (`pytest.importorskip` of an optional dependency it lacks) is then reported as
+skipped; given the test ids themselves, pytest stops with "found no collectors" instead. When every
+selected test is deselected or skipped here, the plugin turns pytest's exit code 5 into 0; an import
+error or a failing test still fails the job.
 
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
 longer than your usual suite (add `pytest-xdist` to the install and it uses every core). It happens once:
@@ -148,7 +155,8 @@ itself. See [Custom runners](docs/custom-runners.md) and Auryn's
 
 The selecting job runs none of the pull request's code (Auryn only parses it), so it alone holds
 `pull-requests: write`; the test jobs get only what they ask for (with workflow-wide permissions
-as in the quick start, give `test` its own `permissions: contents: read`). The ids travel as a JSON list, so an id with spaces stays whole.
+as in the quick start, give `test` its own `permissions: contents: read`). The selection travels as
+an artifact: the pytest plugin, the test ids and their files, however many.
 
 ```yaml
 jobs:
@@ -160,17 +168,19 @@ jobs:
       actions: write
       pull-requests: write
     outputs:
-      tests: ${{ steps.list.outputs.tests }}
-      run-all: ${{ steps.auryn.outputs.run-all || 'true' }}   # no output (a failure): run all
+      # no plugin (a failure): run all
+      run-all: ${{ steps.auryn.outputs.pytest-plugin-dir == '' || steps.auryn.outputs.run-all != 'false' }}
     steps:
       - uses: actions/checkout@v7
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
         continue-on-error: true
-      - id: list
-        env:
-          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
-        run: echo "tests=$(jq -Rsc 'split("\n") | map(select(length > 0))' < "${TESTS_FILE:-/dev/null}")" >> "$GITHUB_OUTPUT"
+      - if: steps.auryn.outputs.pytest-plugin-dir != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: auryn-select
+          path: ${{ steps.auryn.outputs.pytest-plugin-dir }}
+          retention-days: 1
 
   test:
     needs: select
@@ -182,18 +192,24 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # ... set up the project for ${{ matrix.python }} ...
+      - if: needs.select.result == 'success' && needs.select.outputs.run-all == 'false'
+        uses: actions/download-artifact@v8
+        with:
+          name: auryn-select
+          path: ${{ runner.temp }}/auryn-select
       - env:
-          TESTS: ${{ needs.select.outputs.tests }}
-          ALL: ${{ needs.select.result != 'success' || needs.select.outputs.run-all == 'true' }}
+          ALL: ${{ needs.select.result != 'success' || needs.select.outputs.run-all != 'false' }}
+          SELECT: ${{ runner.temp }}/auryn-select
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ "$(jq length <<< "${TESTS:-[]}")" -gt 0 ]; then
-            jq -r '.[]' <<< "$TESTS" | xargs -r -d '\n' pytest
+          elif [ -s "$SELECT/auryn_test_files.txt" ]; then
+            PYTHONPATH="$SELECT" xargs -r -d '\n' -a "$SELECT/auryn_test_files.txt" pytest -p auryn_select
           else echo "No tests affected."; fi
 ```
 
-Pushes to your default branch, which record coverage, still need a job like the quick start's. Job outputs
-are limited to 1 MB in all; for a larger selection, run the tests in the job that selects them.
+Pushes to your default branch, which record coverage, still need a job like the quick start's. A
+matrix job that lacks one of the recording job's optional dependencies (a minimum-versions job)
+reports the modules that skip at import as skipped, and runs the rest of the selection.
 </details>
 
 <details><summary><b>Merge queue</b>: select tests for each queued group too</summary>
@@ -318,6 +334,8 @@ All inputs are optional.
 | `run-all` | `true` when the change needs the whole suite |
 | `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected or `run-all` is `true` |
 | `tests` | The same ids, space-separated (a long list doesn't fit an environment variable: use `tests-file`) |
+| `pytest-plugin-dir` | A folder with a pytest plugin, `auryn_select.py` (standard library only), and the selection: run `PYTHONPATH=<folder> pytest -p auryn_select <test files>` and only the selected tests run. A module skipped at import in the job is reported as skipped, and exit code 5 (every selected test deselected or skipped) becomes 0. Empty when the whole suite runs without a selection (Auryn 1.9.7+) |
+| `test-files-file` | The selection's Python test files, one per line: the arguments for pytest with `pytest-plugin-dir` |
 | `durations-file` | A JSON file of `{test id: seconds}`: the time the coverage recording measured for each selected test (every timed test when Auryn needs the whole suite; when `run-all-above` or the size limit turns a large selection into a whole-suite run, the selected tests only, so size the rest with a typical time). Tests never timed are absent. Use it to split a run across machines by time, or to decide whether extra machines are worth their startup (Auryn 1.9.3+) |
 | `run-all-files` | The changed files that need the whole suite, when that is why `run-all` is `true` (a lockfile, a build file) |
 | `scoped-tests-file`, `scoped-run-all` | The rest of the selection, for a job those files don't concern: in a workflow whose jobs each install from their own lockfile, only the job whose lockfile changed needs the whole suite |

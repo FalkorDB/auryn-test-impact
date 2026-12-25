@@ -86,6 +86,25 @@ def test_mul():
 def test_area():
     assert area(2, 5) == 10
 P
+# an optional dependency the recording job has and a pull request's job lacks (a min-versions matrix
+# job): the module is skipped at import there, and two of its tests are selected
+cat > tests/test_optional.py <<'P'
+import os
+
+import pytest
+
+if os.environ.get("GITHUB_EVENT_NAME") != "push":
+    pytest.skip("optional dependency missing in this job", allow_module_level=True)
+from calc import area
+
+
+def test_area_square():
+    assert area(3, 3) == 9
+
+
+def test_area_zero():
+    assert area(0, 4) == 0
+P
 git add -A && git commit -qm "sample: calc"
 git checkout -qb feature
 sed -i '' 's/    return mul(w, h)/    return mul(h, w)/' calc.py
