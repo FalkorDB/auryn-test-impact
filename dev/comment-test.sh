@@ -144,6 +144,12 @@ artifact "$(body "1 / 2 tests selected" 43)
 out=$(run) && st=0 || st=$?
 check "a line after the link: refused" test "$st|$(calls POST)$(calls PATCH)" = "1|00"
 
+for c in $'\r' $'\e' $'\x7f'; do
+  artifact "$(body "1 / 2 tests selected (whole suite: \`a${c}[x](https://evil.example)\`)" 43)" 5
+  out=$(run) && st=0 || st=$?
+  check "a control character ($(printf %q "$c")): refused" test "$st|$(calls POST)$(calls PATCH)" = "1|00"
+done
+
 # whatever render_comment writes passes (the two must not drift apart)
 run_url="https://github.example/o/r/actions/runs/43"
 renders() {  # sel all why selected total

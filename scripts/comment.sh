@@ -53,6 +53,9 @@ pr=$(tr -d '[:space:]' <<<"$pr")
 [[ "$pr" =~ ^[1-9][0-9]{0,9}$ ]] || refuse "the artifact's pr isn't a pull request number."
 body=$(unzip -p "$work/a.zip" comment.md 2>/dev/null | head -c $((MAX_BODY + 1)) || true)
 [ "${#body}" -le "$MAX_BODY" ] || refuse "the comment is longer than $MAX_BODY bytes."
+# printable text, tabs and newlines only: a carriage return or another control character could end a
+# code span early (render_comment writes none: it turns a file name's line breaks into spaces)
+[ -z "$(LC_ALL=C tr -d '\t\n\040-\176\200-\377' <<<"$body")" ] || refuse "the comment holds control characters."
 
 # The pull requests the run was for, as label.yml finds them: open, still at the run's commit. A
 # fork's run lists none, so they're looked up by its head branch.
