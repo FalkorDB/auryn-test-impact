@@ -164,6 +164,7 @@ renders '{"tests": {}}' true "pom.xml changed" 9 9
 renders "" true "no coverage recorded yet" "" ""
 renders '{"tests": {}}' false "" 0 0
 renders "" true "$(printf 'build/file-%03d.gradle, ' $(seq 60)) changed" "" ""   # no coverage, cut too
+renders '{"tests": {}}' true $'a\r\e\x7f\tb\nc changed' 9 9   # control characters in a file name
 renders '{"tests": {}}' true "$(printf 'build/file-%03d.gradle, ' $(seq 60)) changed" 9 9   # cut at 300 characters
 
 artifact "hello

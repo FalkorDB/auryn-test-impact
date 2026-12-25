@@ -104,7 +104,8 @@ report() {
 # post_comment leaves the comment alone when the rest is unchanged.
 render_comment() {
   local head n
-  head=$(headline short); head=${head//[$'\r\n']/ }   # one line: a changed file's name may hold a newline
+  # one line of printable text: a changed file's name may hold a newline or another control character
+  head=$(printf %s "$(headline short)" | LC_ALL=C tr '\001-\010\012-\037\177' ' ')
   [ ${#head} -le 300 ] || head="${head:0:296}...\`"   # a long list of changed build files (the span closed)
   echo "$COMMENT_MARKER"
   echo "**Auryn test impact:** $head"
