@@ -159,7 +159,7 @@ itself. See [Custom runners](docs/custom-runners.md) and Auryn's
 The selecting job runs none of the pull request's code (Auryn only parses it), so it alone holds
 `pull-requests: write`; the test jobs get only what they ask for (with workflow-wide permissions
 as in the quick start, give `test` its own `permissions: contents: read`). The selection travels as
-an artifact: the pytest plugin, the test ids and their files, however many.
+an artifact: the pytest plugin, the test ids and their files.
 
 ```yaml
 jobs:
@@ -205,13 +205,14 @@ jobs:
           SELECT: ${{ runner.temp }}/auryn-select
         run: |
           if [ "$ALL" = true ]; then pytest
-          elif [ -s "$SELECT/auryn_test_files.txt" ]; then PYTHONPATH="$SELECT" pytest -p auryn_select
+          elif [ -s "$SELECT/auryn_test_files.txt" ]; then PYTHONPATH="$SELECT${PYTHONPATH:+:$PYTHONPATH}" pytest -p auryn_select
           else echo "No tests affected."; fi
 ```
 
 Pushes to your default branch, which record coverage, still need a job like the quick start's. A
 matrix job that lacks one of the recording job's optional dependencies (a minimum-versions job)
-reports the modules that skip at import as skipped, and runs the rest of the selection.
+reports the modules that skip at import as skipped, and runs the rest of the selection. A selection
+whose ids pass 900 KB runs the whole suite, as in a single job.
 </details>
 
 <details><summary><b>Merge queue</b>: select tests for each queued group too</summary>
