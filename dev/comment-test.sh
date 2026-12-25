@@ -190,6 +190,14 @@ out=$(run)
 check "no artifact (the run posted it): nothing to do" test "$(calls POST)$(calls PATCH)" = "00"
 check "no artifact: no pull request read" test "$(grep -c '/pulls' "$fake/log" || true)" = 0
 
+# the fork's branch heads two pull requests at the run's commit: which one is unknown, so neither
+jq '. + [.[0] | .number = 7]' "$fake/pulls.json" > "$fake/p" && mv "$fake/p" "$fake/pulls.json"
+artifact "$(body "5 / 300 tests selected" 43)" 5
+out=$(run)
+check "two pull requests at the commit: nothing posted" test "$(calls POST)$(calls PATCH)" = "00"
+check "two pull requests at the commit: said so" has "$out" "#5 7 are all at abd"
+pulls abd
+
 # a same-repository pull request: the run lists it
 artifact "$(body "5 / 300 tests selected" 43)" 5
 jq '.workflow_run.pull_requests = [{number: 5, base: {repo: {id: 1}}, head: {sha: "abd"}}]' "$GITHUB_EVENT_PATH" > "$fake/e" && mv "$fake/e" "$GITHUB_EVENT_PATH"

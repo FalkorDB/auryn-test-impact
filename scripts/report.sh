@@ -167,6 +167,13 @@ post_comment() {
     comment_posted=true
     rm -f "$tmp"; return 0
   fi
+  # the head once more, just before writing: listing the comments takes a while, and a push in that
+  # time makes this run's numbers old (GitHub has no conditional write; this narrows the window)
+  code=$(call GET "$api/pulls/$PR")
+  if [ "$code" != 200 ] || [ "$(jq -r '.head.sha // empty' "$tmp")" != "${PR_HEAD_SHA:-}" ]; then
+    echo "::notice::Auryn test impact: the pull request moved past ${PR_HEAD_SHA:-this run} (or its head can't be read); its comment is left to the newer run."
+    rm -f "$tmp"; return 0
+  fi
   local data; data=$(jq -n --arg b "$body" '{body: $b}')
   if [ -n "$id" ]; then code=$(call PATCH "$api/issues/comments/$id" "$data")
   else code=$(call POST "$api/issues/$PR/comments" "$data"); fi

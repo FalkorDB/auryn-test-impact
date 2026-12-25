@@ -80,8 +80,10 @@ else
   done
 fi
 [ ${#prs[@]} -gt 0 ] || skip "no open pull request is at ${sha} any more (a newer push): its own run comments."
-match=false; for n in "${prs[@]}"; do [ "$n" = "$pr" ] && match=true; done
-$match || refuse "the artifact names pull request #$pr, but run $run_id was for #${prs[*]}: nothing posted."
+# One branch at one commit can head two pull requests (to two base branches); the run doesn't say
+# which it was for, and the artifact can't be trusted to: post to neither.
+[ ${#prs[@]} -eq 1 ] || skip "pull requests #${prs[*]} are all at $sha: which one run $run_id was for is unknown, so nothing posted."
+[ "${prs[0]}" = "$pr" ] || refuse "the artifact names pull request #$pr, but run $run_id was for #${prs[0]}: nothing posted."
 
 # The comment's shape (render_comment): the marker, the headline (headline short: numbers, and a
 # changed file's name only inside a code span, where Markdown is inert), then blank lines, the

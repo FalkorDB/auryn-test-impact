@@ -105,7 +105,11 @@ me=${FAKE_LOGIN:-github-actions[bot]}
 case "$method:$url" in
   GET:*/pulls/*)
     if [ -n "${FAKE_PULL_CODE:-}" ]; then echo '{}' > "$o"; printf %s "$FAKE_PULL_CODE"; exit 0; fi
-    jq -n --arg h "${FAKE_HEAD:-abc}" '{head: {sha: $h}}' > "$o"; printf 200 ;;
+    h=${FAKE_HEAD:-abc}
+    if [ -n "${FAKE_HEAD_SEQ:-}" ]; then  # one head per read: a push between two reads
+      i=$(grep -c '/pulls/' "$FAKE/log"); set -- $FAKE_HEAD_SEQ; shift $((i - 1)); h=${1:-abc}
+    fi
+    jq -n --arg h "$h" '{head: {sha: $h}}' > "$o"; printf 200 ;;
   GET:*/user)
     if [ -n "${FAKE_LOGIN:-}" ]; then jq -n --arg l "$FAKE_LOGIN" '{login: $l}' > "$o"; printf 200
     else echo '{"message": "Resource not accessible by integration"}' > "$o"; printf 403; fi ;;
@@ -150,6 +154,10 @@ selected=3
 : > "$fake/log"; out=$(FAKE_HEAD=def post_comment "$(render_comment)")
 check "comment: an older commit's run leaves it alone" test "$(calls POST)$(calls PATCH)" = "00"
 check "comment: and says why" has "$out" "moved past abc"
+# a push while the comments are listed: the head checked again just before writing
+: > "$fake/log"; out=$(FAKE_HEAD_SEQ="abc def" post_comment "$(render_comment)")
+check "comment: a push during the listing: left alone" test "$(calls POST)$(calls PATCH)" = "00"
+check "comment: the head read twice" test "$(grep -c '/pulls/' "$fake/log")" = 2
 # the head can't be read (an API error, a timeout): unverified, so no comment
 : > "$fake/log"; out=$(FAKE_PULL_CODE=500 post_comment "$(render_comment)")
 check "comment: unreadable head: left alone" test "$(calls POST)$(calls PATCH)" = "00"
