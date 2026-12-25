@@ -70,8 +70,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install -e . pytest pytest-cov    # ← pytest-cov
@@ -136,6 +136,12 @@ can't see, such as a test that depends on timing or on another test's leftovers.
 | Runners | Linux, GitHub-hosted or self-hosted (x86_64 or arm64, Ubuntu 22.04 and later) |
 | Graph storage | The repository's Actions cache, or [your own FalkorDB](docs/own-falkordb.md) |
 
+A suite no build file reveals names its runner in `.auryn/tests.toml`: `kind = "command"`, with a
+command that lists the tests and one that runs a test and writes its coverage. A runner whose test ids
+are files can declare them, e.g. `tests = ["tests/unit/*.tcl"]`, so a pull request's new test file runs
+itself. See [Custom runners](docs/custom-runners.md) and Auryn's
+[`.auryn/tests.toml` reference](https://github.com/FalkorDB/Auryn/blob/main/docs/cli.md#coverage-collect).
+
 ## Recipes
 
 <details><summary><b>Several test jobs</b> (a matrix, sanitizers, platforms): select once, pass the list on</summary>
@@ -157,7 +163,7 @@ jobs:
       tests: ${{ steps.list.outputs.tests }}
       run-all: ${{ steps.auryn.outputs.run-all || 'true' }}   # no output (a failure): run all
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
         continue-on-error: true
@@ -174,7 +180,7 @@ jobs:
         python: ["3.11", "3.12", "3.13"]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # ... set up the project for ${{ matrix.python }} ...
       - env:
           TESTS: ${{ needs.select.outputs.tests }}
@@ -281,10 +287,11 @@ pull requests keep getting their comment from the action itself; the second work
 
 <details><summary><b>Pin a version</b></summary>
 
-`@v1` follows the latest 1.x release. To pin one, use its commit SHA and let Dependabot update it:
+`@v1` follows the latest 1.x release. To pin one, use the commit SHA of the
+[latest release](https://github.com/FalkorDB/auryn-test-impact/releases/latest), and let Dependabot update it:
 
 ```yaml
-        uses: FalkorDB/auryn-test-impact@f7bf9f77ab5859710630eaa2e46361f6e892e81d  # v1.5.3
+        uses: FalkorDB/auryn-test-impact@<the release's commit SHA>  # v1.x.y
 ```
 </details>
 
