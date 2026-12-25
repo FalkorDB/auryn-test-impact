@@ -120,6 +120,35 @@ artifact "$(body "1 / 300 tests selected" 43)
 out=$(run) && st=0 || st=$?
 check "an extra line: refused" test "$st|$(calls POST)$(calls PATCH)" = "1|00"
 
+for h in "[click](https://evil.example) 1 / 2 tests selected" "1 / 2 tests selected @someone" \
+         "1 / 2 tests selected ![x](https://evil.example/x.png)" "1 / 2 tests selected (whole suite: \`a\` [x](https://e))"; do
+  artifact "$(body "$h" 43)" 5
+  out=$(run) && st=0 || st=$?
+  check "headline with Markdown of its own: refused ($h)" test "$st|$(calls POST)$(calls PATCH)" = "1|00"
+done
+for h in "1,240 / 31,000 tests selected" "All tests selected (whole suite: \`no coverage recorded yet\`)" \
+         "0 tests selected (no test coverage recorded yet)" "2 / 2 tests selected (whole suite: \`[x](https://e) @a changed\`)" \
+         "2 / 2 tests selected (whole suite: \`pom.xml, a/b/c/d...\`"; do
+  artifact "$(body "$h" 43)" 5
+  out=$(run) && st=0 || st=$?
+  check "the renderer's headlines: accepted ($h)" test "$st|$(jq -r '.[1].body' "$fake/comments.json" | sed -n 2p)" = "0|**Auryn test impact:** $h"
+done
+
+# whatever render_comment writes passes (the two must not drift apart)
+run_url="https://github.example/o/r/actions/runs/43"
+renders() {  # sel all why selected total
+  sel=$1 all=$2 why=$3 selected=$4 total=$5
+  artifact "$(render_comment)" 5
+  out=$(run) && st=0 || st=$?
+  check "render_comment's comment accepted: $all $why $selected/$total" test "$st|$(jq -r '.[1].body' "$fake/comments.json")" = "0|$(render_comment)"
+}
+renders '{"tests": {}, "uncovered": ["a", "b"]}' false "" 1240 31000
+renders '{"tests": {}, "uncovered": ["a"]}' false "" 1 2
+renders '{"tests": {}}' true "pom.xml changed" 9 9
+renders "" true "no coverage recorded yet" "" ""
+renders '{"tests": {}}' false "" 0 0
+renders '{"tests": {}}' true "$(printf 'build/file-%03d.gradle, ' $(seq 60)) changed" 9 9   # cut at 300 characters
+
 artifact "hello
 $(body "1 / 300 tests selected" 43)" 5
 out=$(run) && st=0 || st=$?

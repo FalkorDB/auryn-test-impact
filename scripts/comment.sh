@@ -9,7 +9,8 @@
 #     reports them), and must still be open at that commit (a stale run posts nothing);
 #   - the artifact's `pr` must name that pull request, or nothing is posted;
 #   - the body is read as text, capped in size, and must have the comment's shape: the marker, the
-#     headline, the uncovered-functions line, and a link to the triggering run only;
+#     headline (numbers; file names only in a code span), the uncovered-functions line, and a link
+#     to the triggering run only: no Markdown of the artifact's own;
 #   - post_comment (report.sh) does the rest exactly as a run that can write: it updates the token's
 #     own marker comment, else creates one, and leaves the comment alone if the head moved.
 set -euo pipefail
@@ -79,14 +80,17 @@ fi
 match=false; for n in "${prs[@]}"; do [ "$n" = "$pr" ] && match=true; done
 $match || refuse "the artifact names pull request #$pr, but run $run_id was for #${prs[*]}: nothing posted."
 
-# The comment's shape (render_comment): the marker, the headline, then blank lines, the
-# uncovered-functions count, and the link, which must be the triggering run's.
+# The comment's shape (render_comment): the marker, the headline (headline short: numbers, and a
+# changed file's name only inside a code span, where Markdown is inert), then blank lines, the
+# uncovered-functions count, and the link, which must be the triggering run's. No other text.
+num='[0-9]{1,3}(,[0-9]{3})*' span='`[^`]*`'
+headline_re="^\*\*Auryn test impact:\*\* (All tests selected \(whole suite: $span\)|$num tests selected \(no test coverage recorded yet\)|$num / $num tests selected( \(whole suite: $span\)?)?)$"
 n=0
 while IFS= read -r line; do
   n=$((n + 1))
   case $n in
     1) [ "$line" = "$COMMENT_MARKER" ] || refuse "the comment doesn't start with the marker." ;;
-    2) [[ "$line" == "**Auryn test impact:** "?* && ${#line} -le 400 ]] || refuse "line 2 isn't the comment's headline." ;;
+    2) [[ ${#line} -le 400 && "$line" =~ $headline_re ]] || refuse "line 2 isn't the comment's headline." ;;
     *) [ -z "$line" ] || [[ "$line" =~ ^[0-9]{1,9}\ changed\ functions?\ run\ by\ no\ known\ test\.$ ]] ||
          [ "$line" = "[Details →]($run_url)" ] || refuse "line $n isn't part of the comment (a link must be to run $run_id)." ;;
   esac
