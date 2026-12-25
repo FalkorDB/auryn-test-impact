@@ -104,7 +104,7 @@ comment, updated on each push:
 
 The run's summary page has the full report: each selected test with the reason it was picked, and
 any changed function that no test runs. Pull requests from forks get a read-only token, so they get
-the report but no comment. To keep `pull-requests: write` away from the job that runs your tests,
+the report but no comment, unless you add the [comments on fork pull requests](#recipes) recipe. To keep `pull-requests: write` away from the job that runs your tests,
 use the [several test jobs](#recipes) recipe, or set `comment: false` and drop the permission.
 
 **Using Codecov or Coveralls?** A pull request that runs a few tests uploads a fraction of the
@@ -237,6 +237,47 @@ the whole suite. The label takes effect on the pull request's next push.
 ```
 </details>
 
+<details><summary><b>Comments on fork pull requests</b>: post them from a second workflow</summary>
+
+A fork's pull request runs with a read-only token, so the action can't post its comment. With
+`comment-artifact: true` it uploads the comment instead, and a `workflow_run` workflow, which runs
+in your repository with a write token once the tests finish, posts it with the action's `comment`
+step:
+
+```yaml
+      - id: auryn
+        uses: FalkorDB/auryn-test-impact@v1
+        with:
+          comment-artifact: true              # ← a comment it can't post goes to the workflow below
+```
+
+```yaml
+# .github/workflows/auryn-comment.yml
+name: auryn-comment
+on:
+  workflow_run:
+    workflows: [tests]                        # ← your test workflow's name
+    types: [completed]
+permissions: {}
+jobs:
+  comment:
+    if: github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read                           # to download the comment
+      pull-requests: write                    # to post it
+    steps:
+      - uses: FalkorDB/auryn-test-impact/comment@v1
+```
+
+`workflow_run` runs the workflow file of your default branch, never the pull request's, and checks
+nothing out. The fork's run can upload anything, so the `comment` step treats the upload as data: it
+finds the pull request from the run's own branch and commit (one that has moved on since gets
+nothing), refuses an upload that names another pull request, holds anything but the comment, or
+links anywhere but that run, and then updates the one comment in place, as the action does. Same-repository
+pull requests keep getting their comment from the action itself; the second workflow finds nothing to do.
+</details>
+
 <details><summary><b>Pin a version</b></summary>
 
 `@v1` follows the latest 1.x release. To pin one, use its commit SHA and let Dependabot update it:
@@ -253,6 +294,7 @@ All inputs are optional.
 | Input | Default | |
 |---|---|---|
 | `comment` | `true` | Keep one short comment on the pull request with the numbers. Needs `pull-requests: write`; without it, the run only notes that it couldn't comment |
+| `comment-artifact` | `false` | When the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
 | `runners` | detected | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `languages` | detected | Auryn language plugins to install, e.g. `typescript` or `python rust` |
@@ -274,6 +316,8 @@ All inputs are optional.
 | `summary` | One line, e.g. `100/300 tests selected (66% not run)` or `300/300 tests selected (whole suite: pom.xml changed)` |
 | `selected`, `total` | Tests to run, and tests the recorded coverage knows |
 | `graph` | The graph this run used |
+| `comment-file` | On a pull request, a file holding the comment's Markdown (the `pr` file beside it holds the pull request's number), written even when it isn't posted |
+| `comment-posted` | On a pull request, `true` when its comment shows this run's numbers; `false` when it couldn't be posted (a fork's read-only token) or `comment` is `false` |
 
 ## Troubleshooting
 

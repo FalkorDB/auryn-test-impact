@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# The comment poster (comment/action.yml), for a workflow_run workflow: posts the comment a pull
+# request's run wrote but couldn't post (a fork's pull request gets a read-only token), from the
+# artifact the action uploaded with `comment-artifact: true`.
+#
+# The artifact is untrusted: a fork's pull request runs the fork's own workflow, which can upload
+# anything under that name. So nothing in it is run or decides where the comment goes:
+#   - the pull request is looked up from the triggering run (its branch and commit, as GitHub
+#     reports them), and must still be open at that commit (a stale run posts nothing);
+#   - the artifact's `pr` must name that pull request, or nothing is posted;
+#   - the body is read as text, capped in size, and must have the comment's shape: the marker, the
+#     headline, the uncovered-functions line, and a link to the triggering run only;
+#   - post_comment (report.sh) does the rest exactly as a run that can write: it updates the token's
+#     own marker comment, else creates one, and leaves the comment alone if the head moved.
+set -euo pipefail
+# shellcheck source=scripts/report.sh
+. "$(dirname "$0")/report.sh"
+
+MAX_BODY=4096   # render_comment writes a few hundred bytes
+skip() { echo "Auryn test impact comment: $1"; exit 0; }
+refuse() { echo "::error::Auryn test impact comment: $1"; exit 1; }
+
+[ "${GITHUB_EVENT_NAME:-}" = workflow_run ] || refuse "runs on workflow_run only (this is ${GITHUB_EVENT_NAME:-no event})."
+ev=$GITHUB_EVENT_PATH
+[ "$(jq -r '.workflow_run.event' "$ev")" = pull_request ] || skip "the run wasn't for a pull request: nothing to post."
+run_id=$(jq -r '.workflow_run.id' "$ev")
+sha=$(jq -r '.workflow_run.head_sha' "$ev")
+repo_id=$(jq -r '.workflow_run.repository.id' "$ev")
+api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"   # as run.sh links it
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+get() {  # url [curl args...] -> the HTTP status; the response in $work/r
+  local url=$1; shift
+  curl -sS --connect-timeout 10 --max-time 60 -o "$work/r" -w '%{http_code}' -H "Authorization: Bearer $TOKEN" \
+    -H "Accept: application/vnd.github+json" "$@" "$url" 2>/dev/null || echo 000
+}
+
+# The artifact: none when the run posted the comment itself (or wrote none)
+code=$(get "$api/actions/runs/$run_id/artifacts?per_page=100&name=$(jq -rn --arg a "$ARTIFACT" '$a | @uri')")
+[ "$code" = 200 ] || refuse "can't list run $run_id's artifacts (HTTP $code; needs 'actions: read')."
+art=$(jq -c --arg a "$ARTIFACT" '[.artifacts[] | select(.name == $a and (.expired | not))][0] // empty' "$work/r")
+[ -n "$art" ] || skip "run $run_id left no comment to post (it posted its own, or wrote none)."
+[ "$(jq '.size_in_bytes' <<<"$art")" -le 65536 ] || refuse "the artifact is too large for a comment."
+code=$(get "$(jq -r .archive_download_url <<<"$art")" -L)   # curl drops the token on the redirect to storage
+[ "$code" = 200 ] || refuse "can't download the artifact (HTTP $code)."
+mv "$work/r" "$work/a.zip"
+# exactly the two files the action writes; read, never extracted
+[ "$(unzip -Z1 "$work/a.zip" 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')" = "comment.md pr " ] ||
+  refuse "the artifact doesn't hold just comment.md and pr."
+pr=$(unzip -p "$work/a.zip" pr 2>/dev/null | head -c 32 || true)
+pr=$(tr -d '[:space:]' <<<"$pr")
+[[ "$pr" =~ ^[1-9][0-9]{0,9}$ ]] || refuse "the artifact's pr isn't a pull request number."
+body=$(unzip -p "$work/a.zip" comment.md 2>/dev/null | head -c $((MAX_BODY + 1)) || true)
+[ "${#body}" -le "$MAX_BODY" ] || refuse "the comment is longer than $MAX_BODY bytes."
+
+# The pull requests the run was for, as label.yml finds them: open, still at the run's commit. A
+# fork's run lists none, so they're looked up by its head branch.
+listed=$(jq -r --argjson r "$repo_id" --arg s "$sha" \
+  '.workflow_run.pull_requests // [] | .[] | select(.base.repo.id == $r and .head.sha == $s) | .number' "$ev")
+prs=()
+if [ -n "$listed" ]; then
+  for n in $listed; do
+    code=$(get "$api/pulls/$n")
+    [ "$code" = 200 ] || refuse "can't read pull request #$n (HTTP $code)."
+    jq -e --arg s "$sha" '.state == "open" and .head.sha == $s' "$work/r" >/dev/null && prs+=("$n")
+  done
+else
+  head=$(jq -r '"\(.workflow_run.head_repository.owner.login):\(.workflow_run.head_branch)" | @uri' "$ev")
+  page=1
+  while :; do
+    code=$(get "$api/pulls?state=open&per_page=100&page=$page&head=$head")
+    [ "$code" = 200 ] || refuse "can't list the open pull requests (HTTP $code)."
+    while IFS= read -r n; do prs+=("$n"); done < <(jq -r --arg s "$sha" '.[] | select(.head.sha == $s) | .number' "$work/r")
+    [ "$(jq length "$work/r")" -lt 100 ] && break
+    page=$((page + 1))
+  done
+fi
+[ ${#prs[@]} -gt 0 ] || skip "no open pull request is at ${sha} any more (a newer push): its own run comments."
+match=false; for n in "${prs[@]}"; do [ "$n" = "$pr" ] && match=true; done
+$match || refuse "the artifact names pull request #$pr, but run $run_id was for #${prs[*]}: nothing posted."
+
+# The comment's shape (render_comment): the marker, the headline, then blank lines, the
+# uncovered-functions count, and the link, which must be the triggering run's.
+n=0
+while IFS= read -r line; do
+  n=$((n + 1))
+  case $n in
+    1) [ "$line" = "$COMMENT_MARKER" ] || refuse "the comment doesn't start with the marker." ;;
+    2) [[ "$line" == "**Auryn test impact:** "?* && ${#line} -le 400 ]] || refuse "line 2 isn't the comment's headline." ;;
+    *) [ -z "$line" ] || [[ "$line" =~ ^[0-9]{1,9}\ changed\ functions?\ run\ by\ no\ known\ test\.$ ]] ||
+         [ "$line" = "[Details →]($run_url)" ] || refuse "line $n isn't part of the comment (a link must be to run $run_id)." ;;
+  esac
+done <<<"$body"
+[ "$n" -ge 2 ] || refuse "the comment is empty."
+
+PR=$pr PR_HEAD_SHA=$sha post_comment "$body"

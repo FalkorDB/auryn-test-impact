@@ -1,0 +1,22 @@
+name: Auryn test impact comment
+description: In a workflow_run workflow, post the pull request comment a fork's pull request run couldn't post itself.
+branding:
+  icon: message-square
+  color: purple
+inputs:
+  github-token:
+    description: "Posts the comment and reads the triggering run's artifact: needs 'pull-requests: write' and 'actions: read'."
+    default: ${{ github.token }}
+  artifact:
+    description: The artifact the action uploaded with comment-artifact true.
+    default: auryn-test-impact-comment
+runs:
+  using: composite
+  steps:
+    # Reads the triggering run from the event, and the artifact as data only (scripts/comment.sh).
+    - name: Post the Auryn test impact comment
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.github-token }}
+        ARTIFACT: ${{ inputs.artifact }}
+      run: '"$GITHUB_ACTION_PATH/../scripts/comment.sh"'
