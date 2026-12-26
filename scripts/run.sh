@@ -186,6 +186,7 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
 # $SHARD_DIR for the merge job instead of into the graph. $1 = the graph, $2 = its commit before.
 record_shard() {
   local g=$1 prev=$2 head
+  unset TOKEN   # the shard's tests need no GitHub token (the upload step has its own)
   head=$(git rev-parse HEAD)
   only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
   decide "$g" "$prev"
@@ -216,6 +217,9 @@ merge_shards() {
   local g=$1 plan
   plan=$(check_shards "$SHARDS_DIR" "$SHARDS" "$(git rev-parse HEAD)" "$2") || {
     echo "::error title=Auryn test impact::Shards not merged: $(oneline "$plan")"; exit 1; }
+  # the commit the shards' coverage was recorded from (--since): Auryn moves the coverage on from it
+  # only when it has it, which a shallow checkout doesn't
+  local from; from=$(jq -r '.since // empty' <<<"$plan"); [ -z "$from" ] || fetch "$from" || true
   at_head "$g"
   AURYN_GRAPH="$g" auryn coverage collect --path . --merge "$SHARDS_DIR"
   local n; n=$(find "$SHARDS_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')

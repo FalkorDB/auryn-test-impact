@@ -264,8 +264,7 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
-  actions: write
+  contents: read                              # the shards run your tests: no write token
 concurrency:                                  # one recording at a time: each starts from the last one's graph
   group: auryn-record
   cancel-in-progress: false
@@ -292,6 +291,9 @@ jobs:
   merge:
     needs: shard
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write                          # saves the graph, deletes its older cache entries
     steps:
       - uses: actions/checkout@v7               # runs no test: no project setup
       - uses: FalkorDB/auryn-test-impact@v1
