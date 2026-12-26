@@ -38,6 +38,13 @@ check "comment: confidence line" has "$comment" "2 changed functions run by no k
 check "comment: link" has "$comment" "[Details →]($run_url)"
 check "comment: no test list" hasnt "$comment" "t/a.py::test_1"
 check "comment: short" test "$(grep -c . <<<"$comment")" -le 5
+# The selected count: by case with Auryn 1.9.11+ (selected_tests), else the tests file's lines
+tf=$(mktemp); printf 't/m.py::test_model\nt/a.py::test_1\n' > "$tf"
+check "count: by case (selected_tests)" test "$(count_selected '{"tests": {"t/m.py::test_model": [], "t/a.py::test_1": []}, "selected_tests": 7, "known_tests": 10}' "$tf")" = 7
+check "count: older Auryn counts lines" test "$(count_selected '{"tests": {"t/m.py::test_model": [], "t/a.py::test_1": []}, "known_tests": 10}' "$tf")" = 2
+check "picked: by case" test "$(picked '{"tests": {"a": []}, "selected_tests": 3}')" = 3
+check "picked: older Auryn" test "$(picked '{"tests": ["a", "b"]}')" = 2
+rm -f "$tf"
 if $show; then printf '\n----- summary -----\n%s\n\n----- comment -----\n%s\n\n' "$summary" "$comment"; fi
 
 # Everything covered, part of the tests timed

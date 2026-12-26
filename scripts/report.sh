@@ -218,3 +218,11 @@ coverage_gate_note() {
   if [ ${#services[@]} -gt 1 ]; then names="${services[0]} and ${services[1]}" reader="they read"; fi
   echo "This repository uploads coverage to $names. A pull request that runs only its selected tests uploads less coverage than the default branch, which $reader as a drop. To carry the skipped tests' coverage forward, see https://github.com/FalkorDB/auryn-test-impact/blob/main/docs/coverage-gates.md"
 }
+
+picked() {  # $1 = tests-for JSON: how many tests it selects, counting a parametrized test by its cases
+  jq '.selected_tests // (.tests | length)' <<<"$1"   # (selected_tests: Auryn 1.9.11+)
+}
+count_selected() {  # $1 = tests-for JSON, $2 = its tests file: the selected count for the summary
+  if jq -e 'has("selected_tests")' <<<"$1" >/dev/null; then jq .selected_tests <<<"$1"  # by case (1.9.11+)
+  else grep -c . "$2" || true; fi   # an older Auryn: one line per selected test
+}

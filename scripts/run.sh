@@ -124,9 +124,6 @@ at_head() {  # $1 = graph
 list="$RUNNER_TEMP/auryn-tests.txt"   # the selected test ids, one per line
 durations="$RUNNER_TEMP/auryn-durations.json"   # {test id: seconds}, as the coverage recording timed them
 plugin_dir="$RUNNER_TEMP/auryn-pytest"   # tests-for --pytest-plugin: auryn_select.py and its lists
-picked() {  # $1 = tests-for JSON: how many tests it selects, counting a parametrized test by its cases
-  jq '.selected_tests // (.tests | length)' <<<"$1"   # (selected_tests: Auryn 1.9.11+)
-}
 big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of the known tests or more
   jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.selected_tests // (.tests | length)) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
 }
@@ -293,9 +290,7 @@ case "$EVENT:$EVENT_ACTION" in
     out scoped-tests-file "$scoped"
     # One line: the tests selected out of all the tests the coverage knows (the whole suite: all of them)
     total=$(jq '.known_tests // 0' <<<"$sel")
-    if $all; then selected=$total
-    elif jq -e 'has("selected_tests")' <<<"$sel" >/dev/null; then selected=$(picked "$sel")  # by case (1.9.11+)
-    else selected=$(grep -c . "$list" || true); fi
+    if $all; then selected=$total; else selected=$(count_selected "$sel" "$list"); fi
     line="$selected/$total tests selected"
     if $all; then line="$line (whole suite: $why)"
     elif [ "$total" -gt 0 ]; then line="$line ($(( (total - selected) * 100 / total ))% not run)"; fi
