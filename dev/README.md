@@ -47,6 +47,10 @@ in place, skips a stale run, and refuses an upload that names another pull reque
 request's `uv.toml` or `[tool.uv]` can't change where Auryn is installed from).
 `dev/fetch-test.sh` checks that a failed `git fetch` of a needed commit is retried (three tries)
 before the run gives up.
+`dev/base-test.sh` checks the commit a pull request is compared with (`merged_onto()`, `pr_base()`): the
+one GitHub merged it onto, in a depth-1 checkout too, when the base branch has moved on since the
+event's base; and the default branch's graph's commit instead while that graph is behind it (a fake
+compare API answers in a depth-1 checkout; unknown or failing, the wider choice).
 
 `dev/shard-test.sh` checks recording in shards (`scripts/shard.sh`): the inputs, the decision every
 shard makes from the same graph and diff (`decide()`), the plan each writes, and the merge job's
