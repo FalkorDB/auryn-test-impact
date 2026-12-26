@@ -124,8 +124,11 @@ at_head() {  # $1 = graph
 list="$RUNNER_TEMP/auryn-tests.txt"   # the selected test ids, one per line
 durations="$RUNNER_TEMP/auryn-durations.json"   # {test id: seconds}, as the coverage recording timed them
 plugin_dir="$RUNNER_TEMP/auryn-pytest"   # tests-for --pytest-plugin: auryn_select.py and its lists
+picked() {  # $1 = tests-for JSON: how many tests it selects, counting a parametrized test by its cases
+  jq '.selected_tests // (.tests | length)' <<<"$1"   # (selected_tests: Auryn 1.9.11+)
+}
 big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of the known tests or more
-  jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.tests | length) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
+  jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.selected_tests // (.tests | length)) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
 }
 
 # Coverage on the default branch. $1 = the graph, $2 = the commit it was at before this run's sync.
@@ -142,7 +145,7 @@ record() {
     sel=$(AURYN_GRAPH="$g" auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json)
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then why="$(why_all "$sel")"
     elif jq -e '.known_tests == 0' <<<"$sel" >/dev/null; then why="no coverage recorded yet"
-    elif big "$sel"; then why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests changed"
+    elif big "$sel"; then why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests changed"
     fi
   fi
   if [ -n "$why" ]; then
@@ -267,7 +270,7 @@ case "$EVENT:$EVENT_ACTION" in
         if big "$sel" || [ "$(wc -c < "$scoped")" -gt 900000 ]; then scoped_all=true; : > "$scoped"; fi
       fi
     elif big "$sel"; then  # little left to save: the project's own command is simpler, often faster
-      all=true; why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests are affected"
+      all=true; why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests are affected"
     fi
     if $all; then : > "$list"; else jq -r '.tests | keys[]' <<<"$sel" > "$list"; fi
     if [ "$(wc -c < "$list")" -gt 900000 ]; then  # a job's outputs hold 1 MB in all
