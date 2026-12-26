@@ -103,14 +103,63 @@ fetch() {
   done
   return 1
 }
+# The commit GitHub merged the pull request onto: the first parent of the merge commit checked out.
+# Not always the event's base commit ($BASE_SHA): once the base branch has moved on, that one can be
+# older, and a diff from it also holds what other pull requests merged since. Read from the commit
+# itself, which a shallow checkout has (its parents it hasn't, so `HEAD^1` wouldn't resolve). Any
+# other commit checked out (not the merge of $PR_HEAD_SHA): the event's.
+merged_onto() {
+  if is_pr_merge; then parents | head -1; else echo "$BASE_SHA"; fi
+}
+parents() {  # HEAD's parents, one a line
+  git cat-file commit HEAD | sed -n '1,/^$/s/^parent //p'
+}
+is_pr_merge() {  # HEAD is GitHub's merge of $PR_HEAD_SHA: its second parent
+  local second; second=$(parents | sed -n 2p)
+  [ -n "$second" ] && [ "$second" = "$PR_HEAD_SHA" ]
+}
 synced() {  # the commit graph $1 was last updated to (empty if none)
   auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .commit // empty' | head -1 || true
+}
+covered() {  # the commit graph $1's coverage was recorded at (Auryn 1.4.0+; empty if unknown)
+  auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .coverage_commit // empty' | head -1 || true
 }
 # Auryn 1.4.0+ remembers the commit graph $1's coverage is of, and selects by the changes since
 # then: fetch it (a shallow checkout lacks it). Not found, it runs every test rather than guess.
 fetch_covered() {
-  local c; c=$(auryn graph info "$1" --json 2>/dev/null | jq -r --arg p "$project" '.projects[] | select(.name == $p) | .coverage_commit // empty' | head -1 || true)
+  local c; c=$(covered "$1")
   [ -z "$c" ] || fetch "$c" || true
+}
+# Where a pull request's changes are counted from: merged_onto(), unless the default branch's graph
+# is behind it. $1 = the commit the graph's coverage was recorded at (else the one it was synced to;
+# empty: unknown). A test the default branch gained after that recording has no coverage in the
+# graph and no line in the diff from merged_onto: it would go unselected even when it runs the pull
+# request's code. Behind (a push still recording, or one whose recording failed), the diff is from
+# the graph's commit: it also holds the default branch's changes since, so their tests run too.
+# More tests while the recording catches up, never fewer. At merged_onto or ahead of it: the narrow
+# diff. Ancestry: git when it has the history, else GitHub's compare API (a depth-1 checkout).
+# Unknown, unfetchable or a failed API call: the wider choice, never the narrow one. Any other
+# commit checked out (not the merge of $PR_HEAD_SHA): the event's base. (Auryn 1.4.0+ diffs from
+# the coverage's commit itself when it knows it; this also covers a graph without one, and the
+# files the action reads from the diff.)
+pr_base() {
+  local onto graph=$1 status
+  is_pr_merge || { echo "$BASE_SHA"; return 0; }
+  onto=$(merged_onto)
+  if [ -z "$graph" ] || ! fetch "$graph"; then
+    [ "$onto" = "$BASE_SHA" ] || echo "The graph's commit is unknown or can't be fetched: comparing with the event's base, $BASE_SHA." >&2
+    echo "$BASE_SHA"; return 0
+  fi
+  if [ "$graph" = "$onto" ] || GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$onto" "$graph" 2>/dev/null; then
+    echo "$onto"; return 0
+  fi
+  status=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+    "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$graph...$onto" 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true)
+  case "$status" in
+    identical|behind) echo "$onto" ;;   # merged_onto is the graph's commit, or one before it
+    *) echo "The graph is of $graph, not of $onto (${status:-the compare API failed}): comparing with the graph's commit, which also counts $DEFAULT_BRANCH's changes since." >&2
+       echo "$graph" ;;
+  esac
 }
 why_all() {  # $1 = tests-for JSON with a non-empty run_all
   jq -r '.run_all_reason // ((.run_all | join(", ")) + " changed")' <<<"$1"
@@ -317,6 +366,19 @@ case "$EVENT:$EVENT_ACTION" in
         exists "$pr_graph" || auryn graph copy "$main_graph" "$pr_graph" --expire "$graph_ttl" || exists "$pr_graph"
       fi
     fi
+    # The commit of the graph this run selects from, before the sync below moves it: its coverage's
+    # (copies carry it, syncs leave it). Without one, the commit it was synced to, only when the
+    # default branch's graph is at the same one: a copy made before a push published a newer graph,
+    # or an Auryn without --replace keeping the PR's first copy (synced to an earlier merge of the
+    # PR), would name a commit this copy isn't of. Unsure: none (pr_base: the event's base).
+    graph_at=""
+    if [ "$EVENT" != merge_group ] && [ "$(git rev-parse HEAD)" != "$PR_HEAD_SHA" ]; then
+      graph_at=$(covered "$pr_graph")
+      if [ -z "$graph_at" ]; then
+        graph_at=$(synced "$pr_graph")
+        [ "$pr_graph" = "$main_graph" ] || [ "$graph_at" = "$(synced "$main_graph")" ] || graph_at=""
+      fi
+    fi
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
       "the graph's commit is gone"
@@ -334,8 +396,9 @@ case "$EVENT:$EVENT_ACTION" in
         "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$BASE_SHA...$head" | jq -r .merge_base_commit.sha)
     else
       # actions/checkout's default: GitHub's merge of the PR into the base branch, whose changes
-      # are exactly what it adds to the base branch's tip. No history needed.
-      base=$BASE_SHA
+      # are exactly what it adds to the commit it was merged onto -- or, while the default branch's
+      # graph is behind that commit, what it adds to the graph's (pr_base).
+      base=$(pr_base "$graph_at")
     fi
     fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule

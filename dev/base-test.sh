@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034  # the variables the functions under test read
+# The commit a pull request's changes are counted from, in scripts/run.sh: merged_onto() (the commit
+# GitHub merged it onto) and pr_base() (that one, or the default branch's graph's commit while the
+# graph is behind it). A fake GitHub compare API (a `curl` function); no network.
+set -u
+here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+for f in merged_onto parents is_pr_merge pr_base synced covered fetch_covered; do  # (the last three: run.sh calls them)
+  eval "$(awk -v f="$f() {" 'index($0, f) == 1 {on=1} on {print} on && $0 == "}" {exit}' "$here/../scripts/run.sh")"
+  type "$f" >/dev/null 2>&1 || { echo "FAIL: $f() not found in run.sh"; exit 1; }
+done
+fails=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fails=$((fails+1)); fi; }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null
+commit() { echo "$1" > "$1"; git add "$1"; git commit -qm "$1"; git rev-parse HEAD; }
+fetch() { git cat-file -e "$1^{commit}" 2>/dev/null; }   # what the clone has: no network here
+# the compare API: $API = its answer's status ("fail": the call fails); the URL asked goes to $work/asked
+TOKEN=t GITHUB_API_URL=https://api.example GITHUB_REPOSITORY=o/r DEFAULT_BRANCH=main
+curl() { echo "${*: -1}" > "$work/asked"; [ "$API" = fail ] && return 22; printf '{"status": "%s"}' "$API"; }
+base() { rm -f "$work/asked"; pr_base "$1" 2>/dev/null; }   # pr_base $1, quietly
+asked() { cat "$work/asked" 2>/dev/null || echo none; }
+
+git init -q -b main "$work/repo"; cd "$work/repo" || exit 1
+git config uploadpack.allowAnySHA1InWant true
+opened=$(commit base)                          # main when the pull request was opened
+git checkout -qb pr; PR_HEAD_SHA=$(commit mine)
+git checkout -q main; tip=$(commit theirs)     # another pull request merged since
+later=$(commit later)                          # main after the merge below was made
+git checkout -q --detach "$tip"; git merge -q --no-ff -m $'merge\n\nparent of all' pr; merge=$(git rev-parse HEAD)
+side=$(git commit-tree -p "$opened" -m side "$opened^{tree}")   # on no branch: main was force-pushed
+
+BASE_SHA=$tip;    check "main hasn't moved: the event's base" "$(merged_onto)" "$tip"
+BASE_SHA=$opened; check "main moved on: the commit it was merged onto" "$(merged_onto)" "$tip"
+check "  ... so only its own files" "$(git diff --name-only "$(merged_onto)" HEAD)" mine
+
+# pr_base, with the history: git answers, the API isn't asked
+API=fail
+check "graph fresh (at merged_onto): the narrow diff" "$(base "$tip")" "$tip"
+check "  ... no API call" "$(asked)" none
+check "graph ahead (merged_onto is before it): the narrow diff" "$(base "$later")" "$tip"
+check "  ... no API call" "$(asked)" none
+API=ahead
+check "graph behind (main moved on since its recording): the graph's commit" "$(base "$opened")" "$opened"
+check "  ... asked compare/graph...merged_onto" "$(asked)" "https://api.example/repos/o/r/compare/$opened...$tip"
+check "  ... so main's changes since count too" "$(git diff --name-only "$(base "$opened")" HEAD | tr '\n' ' ')" "mine theirs "
+API=fail
+check "graph behind, the API fails: the graph's commit" "$(base "$opened")" "$opened"
+API=diverged
+check "graph on no branch of merged_onto's: the graph's commit" "$(base "$side")" "$side"
+check "graph's commit unknown: the event's base" "$(base "")" "$opened"
+check "graph's commit not fetchable: the event's base" "$(base 0123456789012345678901234567890123456789)" "$opened"
+
+# a depth-1 checkout: no parents, no history; the graph's commits fetched by id, one each
+git init -q "$work/shallow"; cd "$work/shallow" || exit 1
+for c in "$opened" "$tip" "$later" "$merge"; do git fetch -q --depth=1 "file://$work/repo" "$c"; done
+git checkout -q "$merge"
+check "a depth-1 checkout (no parents there)" "$(merged_onto)" "$tip"
+API=fail;      check "depth-1, graph fresh: the narrow diff" "$(base "$tip")" "$tip"
+check "  ... no API call" "$(asked)" none
+API=behind;    check "depth-1, graph ahead (API: behind): the narrow diff" "$(base "$later")" "$tip"
+API=ahead;     check "depth-1, graph behind (API: ahead): the graph's commit" "$(base "$opened")" "$opened"
+API=fail;      check "depth-1, graph behind, the API fails: the graph's commit" "$(base "$opened")" "$opened"
+API=nonsense;  check "depth-1, an unknown API answer: the graph's commit" "$(base "$opened")" "$opened"
+API=behind;    check "depth-1, graph ahead but its commit not here: the event's base" "$(base 0123456789012345678901234567890123456789)" "$opened"
+
+cd "$work/repo" || exit 1
+git checkout -q main; git merge -q --no-ff -m other "$(git commit-tree -p "$opened" -m x "$opened^{tree}")"
+check "a merge of something else: the event's base" "$(merged_onto)" "$opened"
+API=ahead; check "  ... pr_base too, the graph behind or not" "$(base "$side")$(asked)" "${opened}none"
+git checkout -q --detach "$opened"; check "a commit without parents: the event's base" "$(merged_onto)" "$opened"
+[ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }
