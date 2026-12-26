@@ -37,6 +37,9 @@ inputs:
   runners:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
     default: ""
+  jobs:
+    description: "Tests run at a time while recording coverage (coverage collect --jobs), on the default branch and in shard jobs. Empty = the runner's jobs in .auryn/tests.toml, else the CPU count. Lower it when the recording runs out of memory."
+    default: ""
   python:
     description: Python 3.12+ for Auryn's own virtualenv. uv downloads one if this isn't 3.12+.
     default: python3
@@ -181,6 +184,7 @@ runs:
         GRAPH_DIR: ${{ runner.temp }}/auryn-graph
         TTL: ${{ inputs.pr-graph-ttl }}
         RUNNERS: ${{ inputs.runners }}
+        JOBS: ${{ inputs.jobs }}
         RUN_ALL_ABOVE: ${{ inputs.run-all-above }}
         DEFAULT_BRANCH: ${{ inputs.default-branch }}
         EVENT: ${{ github.event_name }}

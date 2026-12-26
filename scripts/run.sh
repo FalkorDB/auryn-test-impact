@@ -28,7 +28,8 @@ embedded=false; [ -z "$FDB_HOST" ] && embedded=true
 . "$(dirname "$0")/report.sh"
 # shellcheck source=scripts/shard.sh
 . "$(dirname "$0")/shard.sh"
-SHARD=${SHARD:-} SHARD_ARGS=${SHARD_ARGS:-} MERGE=${MERGE:-false} SHARDS=${SHARDS:-}
+SHARD=${SHARD:-} SHARD_ARGS=${SHARD_ARGS:-} MERGE=${MERGE:-false} SHARDS=${SHARDS:-} JOBS=${JOBS:-}
+if [ -n "$JOBS" ] && ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then echo "::error title=Auryn test impact::jobs '$JOBS': a number of tests at a time"; exit 1; fi
 if problem=$(shard_inputs_error); then echo "::error title=Auryn test impact::$problem"; exit 1; fi
 if [ -n "$SHARD" ] || [ "$MERGE" = true ]; then
   case "$EVENT" in push|schedule|workflow_dispatch) ;;
@@ -170,6 +171,7 @@ decide() {
 record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
   local g=$1
   only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+  [ -z "$JOBS" ] || only+=(--jobs "$JOBS")   # tests run at a time (memory: fewer)
   decide "$g" "$2"
   if [ -n "$why" ]; then
     echo "Recording every test's coverage: $why."
@@ -189,6 +191,7 @@ record_shard() {
   unset TOKEN   # the shard's tests need no GitHub token (the upload step has its own)
   head=$(git rev-parse HEAD)
   only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+  [ -z "$JOBS" ] || only+=(--jobs "$JOBS")   # tests run at a time (memory: fewer)
   decide "$g" "$prev"
   # pytest reads its extra arguments from PYTEST_ADDOPTS, in the listing and in the run alike
   local addopts="${PYTEST_ADDOPTS:-}"; [ -z "$SHARD_ARGS" ] || addopts="${addopts:+$addopts }$SHARD_ARGS"

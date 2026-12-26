@@ -273,20 +273,21 @@ jobs:
     strategy:
       matrix:
         include:                              # together, the whole suite
-          - { name: models, args: "-m models" }
-          - { name: layers, args: "-m layers" }
-          - { name: rest,   args: "-m 'not models and not layers'" }
+          - { name: models, args: "--forked -m models" }
+          - { name: layers, args: "--forked -m layers" }
+          - { name: rest,   args: "--forked -m 'not models and not layers'" }
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install -e . pytest pytest-cov pytest-xdist
+      - run: pip install -e . pytest pytest-cov pytest-xdist pytest-forked
       - uses: FalkorDB/auryn-test-impact@v1
         with:
           shard: ${{ matrix.name }}
-          shard-args: ${{ matrix.args }}
+          shard-args: ${{ matrix.args }}      # any pytest arguments: a marker, files, --forked
+          jobs: 2                             # tests at a time: fewer when memory runs out
 
   merge:
     needs: shard
@@ -310,7 +311,8 @@ doesn't record too; pull requests read the merged graph as before.
   changed), from the same cached graph and the same diff, and writes that decision beside its recording.
   The merge job merges only when every shard is there and all name the same commit, starting graph,
   mode and tests, and, for an incremental recording, its own graph starts from that commit too. A push's
-  selection goes to every shard, and each runs only its part of it: a shard with none of it records nothing.
+  selection goes to every shard, and each runs only its part of it: a shard with none of it records nothing,
+  which the merge accepts.
 - **The concurrency group matters:** two recordings at once would start shards from different graphs,
   which the merge then refuses. Pushes that wait are not lost: the next recording covers every change
   since the last graph.
@@ -394,6 +396,7 @@ All inputs are optional.
 | `comment-artifact` | `false` | With `comment` on: when the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
 | `runners` | detected | Which runners record coverage, e.g. `cargo` or `pytest go` |
+| `jobs` | CPU count | Tests run at a time while recording coverage; lower it when the recording runs out of memory (or set `jobs` in `.auryn/tests.toml`) |
 | `shard`, `shard-args` | | A shard job of a [recording in shards](#recipes): its name, and the pytest arguments that pick its tests (added to `PYTEST_ADDOPTS`), e.g. `-m slow` |
 | `merge`, `shards` | `false` | `true`: the merge job of a recording in shards, after every shard job; `shards` is their number or names, so a missing one stops the merge |
 | `languages` | detected | Auryn language plugins to install, e.g. `typescript` or `python rust` |
