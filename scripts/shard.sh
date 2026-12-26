@@ -78,6 +78,11 @@ check_shards() {
     fi
   done
   plans=$(for n in "${names[@]}"; do cat "$dir/auryn-shard-$n/$PLAN"; done | jq -s .)
+  # commits only: they reach git (a fetch), and the shards ran the project's code, which could write anything
+  if ! jq -e 'all(.[]; (.head | test("^[0-9a-f]{40,64}$")) and (.prev | test("^([0-9a-f]{40,64})?$"))
+              and (.since | test("^([0-9a-f]{40,64})?$")) and (.mode == "full" or .mode == "incremental"))' <<<"$plans" >/dev/null; then
+    echo "a shard's $PLAN is malformed (its commits must be commit ids)"; return 1
+  fi
   if [ "$(jq '[.[] | {head, prev, mode, since, tests}] | unique | length' <<<"$plans")" != 1 ]; then
     echo "the shards disagree:"
     jq -r '.[] | "  \(.shard): \(.mode) at \(.head), from \(.prev // "no graph")\(if .tests != "" then ", tests \(.tests[0:12])" else "" end)"' <<<"$plans"

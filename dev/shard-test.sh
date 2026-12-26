@@ -59,6 +59,8 @@ check "nothing selected: incremental, an empty list" test -z "$why" -a ! -s "$li
 unset -f git
 
 # --- the plans and the merge job's checks
+H1=$(printf "a%.0s" {1..40}) H2=$(printf "b%.0s" {1..40})   # commit ids
+P0=$(printf "c%.0s" {1..40}) P5=$(printf "f%.0s" {1..40}) P8=$(printf "e%.0s" {1..40}) P9=$(printf "d%.0s" {1..40}) C0=$(printf "1%.0s" {1..40})
 shards="$t/shards"
 mk() {  # name head prev why since tests...
   local d="$shards/auryn-shard-$1" n=$1 head=$2 prev=$3 why=$4 since=$5; shift 5
@@ -67,37 +69,37 @@ mk() {  # name head prev why since tests...
 }
 reset() { rm -rf "$shards"; mkdir -p "$shards"; }
 reset
-mk unit h1 p0 "" c0 t/a.py::x t/b.py::y
-mk slow h1 p0 "" c0 t/b.py::y t/a.py::x   # the same tests, in another order
-plan=$(check_shards "$shards" 2 h1 p0); rc=$?
+mk unit "$H1" "$P0" "" "$C0" t/a.py::x t/b.py::y
+mk slow "$H1" "$P0" "" "$C0" t/b.py::y t/a.py::x   # the same tests, in another order
+plan=$(check_shards "$shards" 2 "$H1" "$P0"); rc=$?
 check "two agreeing incremental shards: merged" test $rc = 0
 check "  ... the plan says incremental" test "$(jq -r .mode <<<"$plan")" = incremental
 check "  ... with the selection's size" test "$(jq -r .selected <<<"$plan")" = 2
-check "by names: merged" merges "$shards" "unit slow" h1 p0
-msg=$(check_shards "$shards" 3 h1 p0); check "one shard short of the count: refused" has "$msg" "expected 3 shards, found 2"
-msg=$(check_shards "$shards" "unit slow rest" h1 p0); check "a named shard missing: refused" has "$msg" "missing shards: rest"
-msg=$(check_shards "$shards" "unit" h1 p0); check "a shard not named: refused" has "$msg" "shards not in the list: slow"
-msg=$(check_shards "$shards" 2 h2 p0); check "another commit than the checkout: refused" has "$msg" "this checkout is at h2"
-msg=$(check_shards "$shards" 2 h1 p9); check "incremental on another graph commit: refused" has "$msg" "another recording saved in between"
-mk slow h1 p0 "" c0 t/a.py::x
-msg=$(check_shards "$shards" 2 h1 p0); check "different selections: refused" has "$msg" "the shards disagree"
-mk slow h1 p0 "a new graph" ""
-msg=$(check_shards "$shards" 2 h1 p0); check "full and incremental mixed: refused" has "$msg" "the shards disagree"
-mk slow h1 p8 "" c0 t/a.py::x t/b.py::y
-msg=$(check_shards "$shards" 2 h1 p0); check "different graph commits: refused" has "$msg" "the shards disagree"
+check "by names: merged" merges "$shards" "unit slow" "$H1" "$P0"
+msg=$(check_shards "$shards" 3 "$H1" "$P0"); check "one shard short of the count: refused" has "$msg" "expected 3 shards, found 2"
+msg=$(check_shards "$shards" "unit slow rest" "$H1" "$P0"); check "a named shard missing: refused" has "$msg" "missing shards: rest"
+msg=$(check_shards "$shards" "unit" "$H1" "$P0"); check "a shard not named: refused" has "$msg" "shards not in the list: slow"
+msg=$(check_shards "$shards" 2 "$H2" "$P0"); check "another commit than the checkout: refused" has "$msg" "this checkout is at $H2"
+msg=$(check_shards "$shards" 2 "$H1" "$P9"); check "incremental on another graph commit: refused" has "$msg" "another recording saved in between"
+mk slow "$H1" "$P0" "" "$C0" t/a.py::x
+msg=$(check_shards "$shards" 2 "$H1" "$P0"); check "different selections: refused" has "$msg" "the shards disagree"
+mk slow "$H1" "$P0" "a new graph" ""
+msg=$(check_shards "$shards" 2 "$H1" "$P0"); check "full and incremental mixed: refused" has "$msg" "the shards disagree"
+mk slow "$H1" "$P8" "" "$C0" t/a.py::x t/b.py::y
+msg=$(check_shards "$shards" 2 "$H1" "$P0"); check "different graph commits: refused" has "$msg" "the shards disagree"
 rm "$shards/auryn-shard-slow/$PLAN"
-msg=$(check_shards "$shards" 2 h1 p0); check "a shard without its plan: refused" has "$msg" "shard slow: no $PLAN"
+msg=$(check_shards "$shards" 2 "$H1" "$P0"); check "a shard without its plan: refused" has "$msg" "shard slow: no $PLAN"
 reset
-mk unit h1 "" "a new graph" ""
-mk slow h1 "" "a new graph" ""
-check "two full shards: merged" merges "$shards" 2 h1 ""
-check "  ... also when the graph moved meanwhile (a full recording replaces it)" merges "$shards" 2 h1 p5
+mk unit "$H1" "" "a new graph" ""
+mk slow "$H1" "" "a new graph" ""
+check "two full shards: merged" merges "$shards" 2 "$H1" ""
+check "  ... also when the graph moved meanwhile (a full recording replaces it)" merges "$shards" 2 "$H1" "$P5"
 reset
-mk unit h1 p0 "" c0
-mk slow h1 p0 "" c0
-check "incremental with nothing selected: merged" merges "$shards" 2 h1 p0
+mk unit "$H1" "$P0" "" "$C0"
+mk slow "$H1" "$P0" "" "$C0"
+check "incremental with nothing selected: merged" merges "$shards" 2 "$H1" "$P0"
 reset
-msg=$(check_shards "$shards" 2 h1 p0); check "no shard downloaded: refused" has "$msg" "expected 2 shards, found 0"
-msg=$(check_shards "$shards" "a b" h1 p0); check "no shard downloaded, by names: refused" has "$msg" "missing shards: a b"
+msg=$(check_shards "$shards" 2 "$H1" "$P0"); check "no shard downloaded: refused" has "$msg" "expected 2 shards, found 0"
+msg=$(check_shards "$shards" "a b" "$H1" "$P0"); check "no shard downloaded, by names: refused" has "$msg" "missing shards: a b"
 
 if [ $fails = 0 ]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

@@ -223,6 +223,11 @@ merge_shards() {
   # the commit the shards' coverage was recorded from (--since): Auryn moves the coverage on from it
   # only when it has it, which a shallow checkout doesn't
   local from; from=$(jq -r '.since // empty' <<<"$plan"); [ -z "$from" ] || fetch "$from" || true
+  # incremental: the starting graph must be synced from, not rebuilt (at_head's fallback when its
+  # commit can't be had), or the tests no shard re-recorded would lose their coverage
+  if [ "$(jq -r .mode <<<"$plan")" = incremental ] && ! fetch "$2"; then
+    echo "::error title=Auryn test impact::Shards not merged: can't fetch the graph's commit $2."; exit 1
+  fi
   at_head "$g"
   AURYN_GRAPH="$g" auryn coverage collect --path . --merge "$SHARDS_DIR"
   local n; n=$(find "$SHARDS_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
