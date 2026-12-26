@@ -37,6 +37,9 @@ inputs:
   runners:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
     default: ""
+  jobs:
+    description: "Tests run at a time while recording coverage (coverage collect --jobs), on the default branch and in shard jobs. Empty = the runner's jobs in .auryn/tests.toml, else the CPU count. Lower it when the recording runs out of memory."
+    default: ""
   python:
     description: Python 3.12+ for Auryn's own virtualenv. uv downloads one if this isn't 3.12+.
     default: python3
@@ -54,6 +57,18 @@ inputs:
   comment-artifact:
     description: "On a pull request whose comment the run couldn't post (a fork's, whose token is read-only), upload it, with the pull request's number, as the artifact auryn-test-impact-comment, for the comment action (FalkorDB/auryn-test-impact/comment) to post from a workflow_run workflow, which can write. See the README's recipe."
     default: "false"
+  shard:
+    description: "Recording in shards (large suites; README: recording in shards). This job's shard name: on the default branch it records its part of the suite (shard-args, runners) as the single recording job would, full or incremental, and uploads it as the artifact auryn-shard-<shard> for the merge job instead of updating the graph. Needs Auryn 1.9.11+. Pull requests and merge queue groups: nothing to do."
+    default: ""
+  shard-args:
+    description: "With shard: the pytest arguments that pick this shard's tests (a marker, files), added to PYTEST_ADDOPTS for the listing and the run, e.g. \"-m 'not slow'\". The shards together must list the whole suite: a test no shard lists is dropped from the graph's list."
+    default: ""
+  merge:
+    description: "true: the merge job of a recording in shards (needs: every shard job). It downloads the auryn-shard-* artifacts, checks that they are all there (shards) and agree, ingests them into the graph and saves it as a single recording job does. Pull requests and merge queue groups: nothing to do."
+    default: "false"
+  shards:
+    description: With merge, the shard jobs to expect, a number or their names, space-separated. The merge refuses when one is missing.
+    default: ""
   auryn-wheels:
     description: Development only. A folder of Auryn wheels to install instead of PyPI.
     default: ""
@@ -147,6 +162,15 @@ runs:
         restore-keys: |
           auryn-graph-3-${{ inputs.graph }}-${{ steps.install.outputs.plugins }}-b-
           ${{ !startsWith(github.event_name, 'pull_request') && github.event_name != 'merge_group' && format('auryn-graph-3-{0}-{1}-', inputs.graph, steps.install.outputs.plugins) || '' }}
+    # The merge job of a recording in shards: every shard's recording, one folder each
+    # (auryn-shard-<name>). A missing one is reported by run.sh, against the shards input.
+    - name: Download the shards
+      if: inputs.merge == 'true' && github.ref == format('refs/heads/{0}', inputs.default-branch) && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      continue-on-error: true
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+      with:
+        pattern: auryn-shard-*
+        path: ${{ runner.temp }}/auryn-shards
     - name: Select tests
       id: run
       shell: bash
@@ -160,6 +184,7 @@ runs:
         GRAPH_DIR: ${{ runner.temp }}/auryn-graph
         TTL: ${{ inputs.pr-graph-ttl }}
         RUNNERS: ${{ inputs.runners }}
+        JOBS: ${{ inputs.jobs }}
         RUN_ALL_ABOVE: ${{ inputs.run-all-above }}
         DEFAULT_BRANCH: ${{ inputs.default-branch }}
         EVENT: ${{ github.event_name }}
@@ -170,7 +195,23 @@ runs:
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         TOKEN: ${{ inputs.github-token }}
         COMMENT: ${{ inputs.comment }}
+        SHARD: ${{ inputs.shard }}
+        SHARD_ARGS: ${{ inputs.shard-args }}
+        SHARD_DIR: ${{ runner.temp }}/auryn-shard
+        MERGE: ${{ inputs.merge }}
+        SHARDS: ${{ inputs.shards }}
+        SHARDS_DIR: ${{ runner.temp }}/auryn-shards
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'
+    # A shard job's recording, for the merge job (a rerun of the shard replaces it)
+    - name: Upload the shard
+      if: steps.run.outputs.shard-saved == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: auryn-shard-${{ inputs.shard }}
+        path: ${{ runner.temp }}/auryn-shard
+        retention-days: 1
+        overwrite: true
+        if-no-files-found: error
     # A fork's pull request: its token can't comment. The comment action posts this from a
     # workflow_run workflow (README: comments on fork pull requests). Never fails the job: an
     # artifact backend the runner lacks (an older GitHub Enterprise Server) costs only the comment.

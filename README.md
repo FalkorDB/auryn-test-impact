@@ -249,6 +249,79 @@ keeping the test job's `!cancelled()` (a failed selection must still run the who
 for the test job.
 </details>
 
+<details><summary><b>Recording in shards</b> (large suites): split the push run across a matrix</summary>
+
+A suite whose recording takes hours, or runs out of memory in one job, can record in parallel
+shards and merge them into the graph: the same graph one job records, in a fraction of the time
+(timm's 15k tests: 2.5 hours in one job, about 70 minutes in 10 shards and a merge). Each shard job
+records its part of the suite, picked by pytest arguments; one merge job, after all of them, ingests
+the shards and saves the graph. Needs Auryn 1.9.11+. Put it in a workflow of its own, for pushes:
+
+```yaml
+# .github/workflows/auryn-record.yml
+name: auryn-record
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read                              # the shards run your tests: no write token
+concurrency:                                  # one recording at a time: each starts from the last one's graph
+  group: auryn-record
+  cancel-in-progress: false
+jobs:
+  shard:
+    strategy:
+      matrix:
+        include:                              # together, the whole suite
+          - { name: models, args: "--forked -m models" }
+          - { name: layers, args: "--forked -m layers" }
+          - { name: rest,   args: "--forked -m 'not models and not layers'" }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pytest pytest-cov pytest-xdist pytest-forked
+      - uses: FalkorDB/auryn-test-impact@v1
+        with:
+          shard: ${{ matrix.name }}
+          shard-args: ${{ matrix.args }}      # any pytest arguments: a marker, files, --forked
+          jobs: 2                             # tests at a time: fewer when memory runs out
+
+  merge:
+    needs: shard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write                          # saves the graph, deletes its older cache entries
+    steps:
+      - uses: actions/checkout@v7               # runs no test: no project setup
+      - uses: FalkorDB/auryn-test-impact@v1
+        with:
+          merge: true
+          shards: models layers rest          # or the count: 3
+```
+
+In the test workflow, skip the Auryn step on pushes (`if: github.event_name != 'push'`), so it
+doesn't record too; pull requests read the merged graph as before.
+
+- **Full or incremental, decided once.** Every shard decides as the single recording job would
+  (a new graph, a build file, a big change or a scheduled run: every test; otherwise the tests the push
+  changed), from the same cached graph and the same diff, and writes that decision beside its recording.
+  The merge job merges only when every shard is there and all name the same commit, starting graph,
+  mode and tests, and, for an incremental recording, its own graph starts from that commit too. A push's
+  selection goes to every shard, and each runs only its part of it: a shard with none of it records nothing,
+  which the merge accepts.
+- **The concurrency group matters:** two recordings at once would start shards from different graphs,
+  which the merge then refuses. Pushes that wait are not lost: the next recording covers every change
+  since the last graph.
+- **The shards must list the whole suite** (end with a "the rest" shard, as above): a test no shard
+  lists drops out of the graph. Shard by runner instead with `runners` (e.g. `pytest` and `go`).
+- **One shard fails, nothing is merged:** the graph stays at the last recording, and the next push records
+  from there. Each shard job also pays for its own setup and graph sync (seconds to a minute).
+</details>
+
 <details><summary><b>Run everything on one pull request</b>, or turn the action off</summary>
 
 Skip the action's step on a label or a repository variable; the quick start's last step then runs
@@ -323,6 +396,9 @@ All inputs are optional.
 | `comment-artifact` | `false` | With `comment` on: when the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
 | `runners` | detected | Which runners record coverage, e.g. `cargo` or `pytest go` |
+| `jobs` | CPU count | Tests run at a time while recording coverage; lower it when the recording runs out of memory (or set `jobs` in `.auryn/tests.toml`) |
+| `shard`, `shard-args` | | A shard job of a [recording in shards](#recipes): its name, and the pytest arguments that pick its tests (added to `PYTEST_ADDOPTS`), e.g. `-m slow` |
+| `merge`, `shards` | `false` | `true`: the merge job of a recording in shards, after every shard job; `shards` is their number or names, so a missing one stops the merge |
 | `languages` | detected | Auryn language plugins to install, e.g. `typescript` or `python rust` |
 | `default-branch` | the repository's | The branch whose graph pull requests start from |
 | `graph` | `owner/repo` | The graph's name (and its cache key's) |
