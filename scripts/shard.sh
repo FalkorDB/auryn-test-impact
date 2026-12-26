@@ -47,12 +47,25 @@ write_plan() {
       tests: $tests, selected: $count, known_tests: $known}' > "$dir/$PLAN"
 }
 
+# download-artifact puts a single matching artifact straight into the folder, not in a folder of its
+# name: give it one (named from its plan), as several get. $1 = the folder.
+one_shard_layout() {
+  local dir=$1 name
+  [ -f "$dir/$PLAN" ] || return 0
+  name=$(jq -r '.shard // empty' "$dir/$PLAN" 2>/dev/null || true)
+  [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || name=unnamed
+  mkdir "$dir/.auryn-shard-$name"
+  find "$dir" -mindepth 1 -maxdepth 1 ! -name ".auryn-shard-$name" -exec mv {} "$dir/.auryn-shard-$name/" \;
+  mv "$dir/.auryn-shard-$name" "$dir/auryn-shard-$name"
+}
+
 # The merge job's check of the downloaded shards. $1 = the folder holding one folder per shard,
 # $2 = SHARDS (a count or names), $3 = this checkout's commit, $4 = the commit this job's graph
 # was at before syncing. Prints the agreed plan (the first shard's) on success; the problem, and
 # returns 1, on a refusal.
 check_shards() {
   local dir=$1 want=$2 head=$3 prev=$4 d names=() missing=() extra=() n plans
+  one_shard_layout "$dir"
   for d in "$dir"/*/; do
     [ -d "$d" ] || continue
     d=${d%/}; n=${d##*/}; names+=("${n#auryn-shard-}")

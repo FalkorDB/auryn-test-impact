@@ -99,6 +99,15 @@ mk unit "$H1" "$P0" "" "$C0"
 mk slow "$H1" "$P0" "" "$C0"
 check "incremental with nothing selected: merged" merges "$shards" 2 "$H1" "$P0"
 reset
+mk solo "$H1" "$P0" "" "$C0" t/a.py::x
+mv "$shards/auryn-shard-solo/"* "$shards/" && rmdir "$shards/auryn-shard-solo"   # download-artifact's layout for one
+check "one shard, downloaded flat: merged" merges "$shards" 1 "$H1" "$P0"
+check "  ... moved into its own folder" test -f "$shards/auryn-shard-solo/$PLAN"
+reset
+mk solo "$H1" "$P0" "" "$C0" t/a.py::x
+mv "$shards/auryn-shard-solo/"* "$shards/" && rmdir "$shards/auryn-shard-solo"
+msg=$(check_shards "$shards" "solo other" "$H1" "$P0"); check "one of two shards, downloaded flat: refused" has "$msg" "missing shards: other"
+reset
 msg=$(check_shards "$shards" 2 "$H1" "$P0"); check "no shard downloaded: refused" has "$msg" "expected 2 shards, found 0"
 msg=$(check_shards "$shards" "a b" "$H1" "$P0"); check "no shard downloaded, by names: refused" has "$msg" "missing shards: a b"
 
