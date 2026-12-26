@@ -293,7 +293,9 @@ case "$EVENT:$EVENT_ACTION" in
     out scoped-tests-file "$scoped"
     # One line: the tests selected out of all the tests the coverage knows (the whole suite: all of them)
     total=$(jq '.known_tests // 0' <<<"$sel")
-    if $all; then selected=$total; else selected=$(grep -c . "$list" || true); fi
+    if $all; then selected=$total
+    elif jq -e 'has("selected_tests")' <<<"$sel" >/dev/null; then selected=$(picked "$sel")  # by case (1.9.11+)
+    else selected=$(grep -c . "$list" || true); fi
     line="$selected/$total tests selected"
     if $all; then line="$line (whole suite: $why)"
     elif [ "$total" -gt 0 ]; then line="$line ($(( (total - selected) * 100 / total ))% not run)"; fi
