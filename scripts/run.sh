@@ -14,6 +14,9 @@
 #                               head_sha) against the commit it was built on (base_sha): no PR
 #                               comment (the step summary only), and the graph is never saved
 # pull_request closed        -> server: delete the PR's graph (embedded: tidy.sh drops its entries)
+# shard / merge inputs       -> the push run split across jobs (shard.sh): each shard decides and
+#                               records as the push would, saving its part to an artifact; the merge
+#                               job checks they agree, ingests them all and saves the graph
 set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
@@ -23,6 +26,16 @@ oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
 # shellcheck source=scripts/report.sh
 . "$(dirname "$0")/report.sh"
+# shellcheck source=scripts/shard.sh
+. "$(dirname "$0")/shard.sh"
+SHARD=${SHARD:-} SHARD_ARGS=${SHARD_ARGS:-} MERGE=${MERGE:-false} SHARDS=${SHARDS:-}
+if problem=$(shard_inputs_error); then echo "::error title=Auryn test impact::$problem"; exit 1; fi
+if [ -n "$SHARD" ] || [ "$MERGE" = true ]; then
+  case "$EVENT" in push|schedule|workflow_dispatch) ;;
+    *) echo "Shard and merge jobs record on the default branch; nothing to do on $EVENT."; exit 0 ;; esac
+  case "$(auryn coverage collect --help 2>/dev/null || true)" in *--merge*) ;;
+    *) echo "::error title=Auryn test impact::Recording in shards needs Auryn 1.9.11 or newer (auryn-version)."; exit 1 ;; esac
+fi
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
 # an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
 agents=(); case "$(auryn install --help 2>/dev/null || true)" in *--no-agents*) agents=(--no-agents) ;; esac
@@ -128,13 +141,15 @@ big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of th
   jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.selected_tests // (.tests | length)) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
 }
 
-# Coverage on the default branch. $1 = the graph, $2 = the commit it was at before this run's sync.
-# Only the tests the push changed run again; every other test's coverage still holds (nothing
-# it ran changed). Everything runs for a new graph, a build-file change, a big selection, and on
-# a scheduled or manual run: the backstop for what coverage can't see.
-record() {
-  local g=$1 prev=$2 why="" sel=""
-  only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+# Coverage on the default branch: which tests to record. $1 = the graph, $2 = the commit it was at
+# before this run's sync. Only the tests the push changed run again; every other test's coverage
+# still holds (nothing it ran changed). Everything runs for a new graph, a build-file change, a big
+# selection, and on a scheduled or manual run: the backstop for what coverage can't see.
+# Sets why (non-empty: record every test), and otherwise sel, the tests in $list and since. Shard
+# jobs decide here too, each from the same graph and diff: the same decision (shard.sh checks it).
+decide() {
+  local g=$1 prev=$2 from
+  why="" sel="" since=()
   if [ "$EVENT" != push ]; then why="a $EVENT run records every test"
   elif [ -z "$prev" ] || ! fetch "$prev"; then why="a new graph"
   else
@@ -145,18 +160,70 @@ record() {
     elif big "$sel"; then why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests changed"
     fi
   fi
+  [ -n "$why" ] && return 0
+  jq -r '.tests | keys[]' <<<"$sel" > "$list"
+  # --since: these are the tests the changes since that commit need, so the coverage is now of
+  # HEAD (1.4.0+, which reports diffed_from)
+  from=$(jq -r '.diffed_from // empty' <<<"$sel"); [ -z "$from" ] || since=(--since "$from")
+}
+
+record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
+  local g=$1
+  only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+  decide "$g" "$2"
   if [ -n "$why" ]; then
     echo "Recording every test's coverage: $why."
     AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"}
     printf '### Auryn test impact\nRecorded the coverage of every test: %s.\n' "$why" >> "$GITHUB_STEP_SUMMARY"
   else
-    jq -r '.tests | keys[]' <<<"$sel" > "$list"
     printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
       "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
-    # --since: these are the tests the changes since that commit need, so the coverage is now of
-    # HEAD (1.4.0+, which reports diffed_from)
-    since=(); from=$(jq -r '.diffed_from // empty' <<<"$sel"); [ -z "$from" ] || since=(--since "$from")
     AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
+  fi
+}
+
+# Shard mode: this job's part of the suite (shard-args, runners), recorded as record() would, to
+# $SHARD_DIR for the merge job instead of into the graph. $1 = the graph, $2 = its commit before.
+record_shard() {
+  local g=$1 prev=$2 head
+  head=$(git rev-parse HEAD)
+  only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
+  decide "$g" "$prev"
+  # pytest reads its extra arguments from PYTEST_ADDOPTS, in the listing and in the run alike
+  local addopts="${PYTEST_ADDOPTS:-}"; [ -z "$SHARD_ARGS" ] || addopts="${addopts:+$addopts }$SHARD_ARGS"
+  rm -rf "$SHARD_DIR"; mkdir -p "$SHARD_DIR"
+  if [ -n "$why" ]; then
+    echo "Shard $SHARD: recording every test's coverage: $why."
+    PYTEST_ADDOPTS="$addopts" auryn coverage collect --path . ${only[@]+"${only[@]}"} --save "$SHARD_DIR"
+    printf '### Auryn test impact: shard %s\nRecorded the coverage of every test of this shard: %s.\n' "$SHARD" "$why" >> "$GITHUB_STEP_SUMMARY"
+  else
+    # every shard is given the push's whole selection: Auryn runs the part this shard lists (none: a
+    # recording of no test, which the merge takes), and the merge refuses differing selections
+    echo "Shard $SHARD: re-recording the coverage of this shard's tests of the $(wc -l < "$list" | tr -d ' ') this push changed."
+    PYTEST_ADDOPTS="$addopts" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" \
+      ${since[@]+"${since[@]}"} --save "$SHARD_DIR"
+    printf '### Auryn test impact: shard %s\nRe-recorded this shard'"'"'s part of the %s tests this push changed, of %s.\n' \
+      "$SHARD" "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  local from=""; [ ${#since[@]} -eq 0 ] || from=${since[1]}
+  write_plan "$SHARD_DIR" "$SHARD" "$head" "$prev" "$why" "$from" "$list" "$( [ -n "$sel" ] && jq '.known_tests // 0' <<<"$sel" || echo 0)"
+  out shard-saved true
+}
+
+# Merge mode: the shards' recordings ($SHARDS_DIR, one folder per shard) into the graph, as one
+# recording job would. $1 = the graph, $2 = its commit before this run's sync.
+merge_shards() {
+  local g=$1 plan
+  plan=$(check_shards "$SHARDS_DIR" "$SHARDS" "$(git rev-parse HEAD)" "$2") || {
+    echo "::error title=Auryn test impact::Shards not merged: $(oneline "$plan")"; exit 1; }
+  at_head "$g"
+  AURYN_GRAPH="$g" auryn coverage collect --path . --merge "$SHARDS_DIR"
+  local n; n=$(find "$SHARDS_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
+  if [ "$(jq -r .mode <<<"$plan")" = full ]; then
+    printf '### Auryn test impact\nRecorded the coverage of every test, in %s shards: %s.\n' "$n" "$(jq -r .why <<<"$plan")" >> "$GITHUB_STEP_SUMMARY"
+  else
+    printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s, in %s shards.\n' \
+      "$(jq -r .selected <<<"$plan")" "$(jq -r .known_tests <<<"$plan")" "$n" >> "$GITHUB_STEP_SUMMARY"
   fi
 }
 
@@ -166,11 +233,27 @@ case "$EVENT:$EVENT_ACTION" in
       echo "Not the default branch; nothing to do."; exit 0
     fi
     out graph "$main_graph"
-    if $embedded; then
+    if [ -n "$SHARD" ] && ! $embedded; then
+      # a copy of its own: shard jobs run at once, and only the merge job updates the graph
+      stage="${main_graph}__shard-${SHARD}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      if exists "$main_graph"; then
+        auryn graph copy "$main_graph" "$stage" --replace --expire 1d
+      else
+        auryn graph delete "$stage" --missing-ok
+      fi
+      prev=$(synced "$stage")
+      at_head "$stage"
+      record_shard "$stage" "$prev"
+      auryn graph delete "$stage" --missing-ok
+    elif $embedded; then
       prev=$(synced "$main_graph")
-      at_head "$main_graph"
-      record "$main_graph" "$prev"
-      keep
+      if [ "$MERGE" = true ]; then
+        merge_shards "$main_graph" "$prev"
+      else
+        at_head "$main_graph"
+        if [ -n "$SHARD" ]; then record_shard "$main_graph" "$prev"; else record "$main_graph" "$prev"; fi
+      fi
+      [ -n "$SHARD" ] || keep   # a shard job's graph goes nowhere: the merge job saves the graph
     else
       # A staging copy renamed over the graph at the end: a PR copying it never catches it half-updated.
       stage="${main_graph}__staging"
@@ -180,8 +263,12 @@ case "$EVENT:$EVENT_ACTION" in
         auryn graph delete "$stage" --missing-ok
       fi
       prev=$(synced "$stage")
-      at_head "$stage"
-      record "$stage" "$prev"
+      if [ "$MERGE" = true ]; then
+        merge_shards "$stage" "$prev"
+      else
+        at_head "$stage"
+        record "$stage" "$prev"
+      fi
       exists "$main_graph" || auryn graph expire "$stage" 1d
       auryn graph rename "$stage" "$main_graph" --replace
     fi

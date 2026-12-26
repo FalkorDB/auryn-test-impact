@@ -48,6 +48,10 @@ request's `uv.toml` or `[tool.uv]` can't change where Auryn is installed from).
 `dev/fetch-test.sh` checks that a failed `git fetch` of a needed commit is retried (three tries)
 before the run gives up.
 
+`dev/shard-test.sh` checks recording in shards (`scripts/shard.sh`): the inputs, the decision every
+shard makes from the same graph and diff (`decide()`), the plan each writes, and the merge job's
+refusals (a shard missing or not listed, shards that disagree, another commit, a graph that moved).
+
 `dev/tidy-test.sh` checks which graph cache entries `scripts/tidy.sh` deletes, against a stubbed
 cache API: only the ones saved before the run's own, so two overlapping runs never leave none.
 
