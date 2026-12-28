@@ -1,0 +1,923 @@
+#!/usr/bin/env python3
+"""Opt-in telemetry for the Auryn test-impact action (ADR 0010). Standard library only.
+
+One file in two places: emitter/auryn_tia_telemetry.py in the collector's repository (the source)
+and scripts/telemetry.py in the auryn-test-impact action (a copy, unchanged).
+
+Three events, one per step, each sent as one OTLP/HTTP log record (JSON):
+
+  selection   after the action selects:  python3 auryn_tia_telemetry.py selection --selection sel.json ...
+  tests       the report step (JUnit):   python3 auryn_tia_telemetry.py tests --junit 'reports/*.xml' ...
+  check       post-merge safety check:   python3 auryn_tia_telemetry.py check --junit ... --state ...
+
+Rules it keeps, whatever happens:
+  - nothing is sent unless --level is counts or dashboard;
+  - no OIDC token (a fork's pull request, or no `id-token: write`) = nothing sent, one log line;
+  - one attempt, 2 seconds in all including the token request, no retries;
+  - a wall-clock limit for the whole command (--time-limit; 15 s, 30 s for tests, 120 s for check);
+  - the payload is printed to the job log before it is sent;
+  - the exit code is always 0: telemetry never fails or changes a CI run. A failure is a warning.
+Never sent: source, file paths, function names, branch names, commit messages, people's names,
+logins or emails. Test ids leave only inside a miss record, and only at `dashboard`.
+"""
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+
+SCHEMA = 1
+BUDGET_S = 2.0
+DEFAULT_ENDPOINT = "https://tia-telemetry.falkordb.com"   # placeholder until the collector is up
+EMITTER_VERSION = "0.2.0"
+
+# ---- author type (ADR 0010, section 8). Versioned: a change here is a new marker-list version.
+MARKERS_VERSION = 1
+AGENT_LOGINS = {"copilot", "copilot-swe-agent[bot]", "devin-ai-integration[bot]",
+                "chatgpt-codex-connector[bot]", "codex[bot]", "cursor[bot]", "claude[bot]",
+                "google-labs-jules[bot]", "openhands-agent[bot]", "sweep-ai[bot]"}
+AGENT_TRAILERS = re.compile(r"^co-authored-by:\s*(copilot|claude|codex|cursor agent|devin|jules|aider|openhands)\b",
+                            re.I | re.M)
+AGENT_BRANCHES = ("copilot/", "codex/", "claude/", "cursor/", "devin/", "jules/")
+BOT_LOGINS = {"dependabot[bot]", "renovate[bot]", "pre-commit-ci[bot]", "github-actions[bot]"}
+
+RUN_ALL_REASONS = ("build_file", "shared_code", "reach_threshold", "no_recording", "list_too_long",
+                   "full_recording")
+
+
+def log(msg: str):
+    print(f"Auryn telemetry: {msg}", flush=True)
+
+
+def warn(msg: str):
+    """A failure: a warning annotation on the run, never an error."""
+    print(f"::warning title=Auryn telemetry::{msg.replace('%', '%25')}; CI is unaffected", flush=True)
+
+
+def fork_pr() -> bool:
+    """A pull request from a fork: GitHub gives it no OIDC token, so no token is expected."""
+    pr = event_payload().get("pull_request") or {}
+    head = ((pr.get("head") or {}).get("repo") or {}).get("full_name")
+    return bool(head) and head != ((pr.get("base") or {}).get("repo") or {}).get("full_name")
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def env_list(v: str | None) -> list[str]:
+    return sorted({x for x in re.split(r"[\s,.]+", v or "") if x})
+
+
+# ---------------------------------------------------------------------------- common fields
+
+def common(event: str, args) -> dict:
+    return {
+        "schema": SCHEMA, "event": event, "time": now_iso(),
+        "action_version": os.environ.get("AURYN_ACTION_VERSION") or None,
+        "auryn_version": os.environ.get("AURYN_VERSION") or None,
+        "ci_event": os.environ.get("GITHUB_EVENT_NAME") or None,
+        "platform": "github",
+        "languages": env_list(os.environ.get("AURYN_LANGUAGES")),
+        "runners": env_list(os.environ.get("AURYN_RUNNERS")),
+        "run_nonce": run_nonce(create=(event == "auryn.tia.selection")),
+        "listed": True if getattr(args, "public", False) else None,
+    }
+
+
+def nonce_path() -> str:
+    return os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "auryn-telemetry-nonce")
+
+
+def run_nonce(create: bool) -> str:
+    """The random id that joins one job's selection and tests events. The main step writes it."""
+    p = nonce_path()
+    if not create and os.path.exists(p):
+        return open(p).read().strip()
+    n = str(uuid.uuid4())
+    try:
+        with open(p, "w") as f:
+            f.write(n)
+    except OSError:
+        pass
+    return n
+
+
+def event_payload() -> dict:
+    p = os.environ.get("GITHUB_EVENT_PATH")
+    try:
+        return json.load(open(p)) if p else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def author_type(ev: dict, head_sha: str | None = None) -> str:
+    pr = ev.get("pull_request") or {}
+    user = pr.get("user") or {}
+    login = (user.get("login") or "").lower()
+    if login in BOT_LOGINS:
+        return "bot"
+    if login in AGENT_LOGINS:
+        return "agent"
+    if (pr.get("head") or {}).get("ref", "").lower().startswith(AGENT_BRANCHES):
+        return "agent"
+    sha = head_sha or (pr.get("head") or {}).get("sha")
+    if sha:
+        try:
+            body = subprocess.run(["git", "log", "-1", "--format=%B", sha], capture_output=True,
+                                  text=True, timeout=5).stdout
+            if AGENT_TRAILERS.search(body):
+                return "agent"
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if user.get("type") == "Bot":
+        return "bot"
+    return "person"
+
+
+# ---------------------------------------------------------------------------- selection
+
+def selection_event(sel: dict | None, args) -> dict:
+    """The selection event from `auryn tests-for --json` output and what run.sh decided."""
+    sel = sel or {}
+    e = common("auryn.tia.selection", args)
+    known = sel.get("known_tests")
+    tests = sel.get("tests") or {}
+    picked = sel.get("selected_tests")
+    if picked is None:
+        picked = len(tests)
+    run_all = bool(args.run_all) if args.run_all is not None else bool(sel.get("run_all"))
+    t = sel.get("time") or {}
+    durations = sel.get("durations") or {}
+    est_full = t.get("all_s")
+    est_sel = t.get("selected_s")
+    if est_sel is None and durations and tests:
+        est_sel = sum(v for k, v in durations.items() if k in tests)
+    reason = args.reason_kind if run_all else None
+    if run_all and reason not in RUN_ALL_REASONS:
+        reason = classify_reason(sel)
+    e.update({
+        "tests_known": known, "tests_selected": known if (run_all and known) else picked,
+        "run_all": run_all, "run_all_reason": reason,
+        "est_full_s": est_full, "est_selected_s": est_full if run_all else est_sel,
+        "selection_s": args.selection_seconds, "recording_s": args.recording_seconds,
+        "graph_nodes": args.graph_nodes, "graph_edges": args.graph_edges,
+        "changed_functions": len(sel["changed"]) if isinstance(sel.get("changed"), list) else sel.get("changed"),
+        "uncovered_changed_functions": (len(sel["uncovered"]) if isinstance(sel.get("uncovered"), list)
+                                        else sel.get("uncovered")),
+    })
+    ev = event_payload()
+    pr = (ev.get("pull_request") or {}).get("number") or args.pr
+    if pr:
+        e["pr_number"] = int(pr)
+        e["author_type"] = args.author_type or author_type(ev, os.environ.get("PR_HEAD_SHA"))
+    return e
+
+
+def classify_reason(sel: dict) -> str | None:
+    """run.sh knows the category; this is the fallback from the tests-for JSON alone."""
+    if sel.get("run_all"):
+        return "shared_code" if sel.get("run_all_reason") else "build_file"
+    if not sel.get("known_tests"):
+        return "no_recording"
+    return "reach_threshold"
+
+
+def write_artifact(sel: dict | None, args):
+    """The selection a later post-merge check reads: uploaded as auryn-tia-selection-<pr>, 30 days."""
+    sel = sel or {}
+    out = {
+        "schema": SCHEMA, "pr": args.pr or (event_payload().get("pull_request") or {}).get("number"),
+        "head_sha": os.environ.get("PR_HEAD_SHA") or os.environ.get("GITHUB_SHA"),
+        "graph_commit": args.graph_commit, "run_all": bool(args.run_all),
+        "selected": sorted((sel.get("tests") or {}).keys()),
+        "known": read_lines(args.known_file) if args.known_file else None,
+        "failing": read_lines(args.failing_file) if args.failing_file else [],
+        "time": now_iso(),
+    }
+    os.makedirs(args.artifact_dir, exist_ok=True)
+    with open(os.path.join(args.artifact_dir, "selection.json"), "w") as f:
+        json.dump(out, f)
+    log(f"selection kept for the post-merge check: {args.artifact_dir}/selection.json")
+
+
+def read_lines(p: str) -> list[str]:
+    try:
+        return [x.strip() for x in open(p) if x.strip()]
+    except OSError:
+        return []
+
+
+# ---------------------------------------------------------------------------- JUnit -> Auryn test ids
+#
+# Auryn's test ids, by runner (packages/core/.../test_collect.py):
+#   pytest   path/test_x.py::Class::test_y          go       pkg/dir::TestX ('.::TestX' at the root)
+#   cargo    src/file.rs::inline_mod::name          jest / vitest   path/to/x.test.ts (a file)
+#   dotnet   path/File.cs::Class (::Outer::Inner)   maven / gradle  path/X.java::Class::method
+# A JUnit file names a test differently for each runner; each matcher maps a <testcase> to the one
+# known id it is, or to nothing when that is unsure (a miss is never guessed).
+
+JS_EXT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts")
+JVM_EXT = (".java", ".kt", ".groovy", ".scala")
+RUNNERS_JUNIT = ("auto", "pytest", "go", "cargo", "nextest", "jest", "vitest", "dotnet", "maven", "gradle")
+
+
+def _num(v) -> float:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _dialect(root, path: str) -> str:
+    """Which runner wrote this JUnit file, from its own shape."""
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    cases = list(root.iter("testcase"))
+    first = cases[0] if cases else None
+    cls = (first.get("classname") or "") if first is not None else ""
+    if root.get("name") == "nextest-run":
+        return "nextest"
+    if any(s.get("name") == "test" and s.get("package") == "test" for s in suites):
+        return "cargo"                                    # libtest --format junit
+    if any(p.get("name") == "go.version" for p in root.iter("property")):
+        return "go"
+    if any((s.get("name") or "").endswith((".dll", ".exe")) for s in suites):
+        return "dotnet"
+    if any(s.get("name") == "pytest" for s in suites):
+        return "pytest"
+    if first is not None and (first.get("file") or "").endswith(JS_EXT):
+        return "jest"
+    if cls.endswith(JS_EXT):
+        return "vitest"
+    if os.path.basename(path).startswith("TEST-") or any(
+            (p.get("name") or "").startswith("java.") for p in root.iter("property")):
+        return "maven"
+    if first is not None and cls and "." in cls and " " not in cls:
+        return "pytest"
+    return "unknown"
+
+
+def junit_cases(pattern: str, runner: str = "auto") -> list[dict]:
+    """Every <testcase> of the JUnit files: names, outcome, and the runner that wrote it."""
+    out = []
+    for path in sorted(set(glob.glob(pattern, recursive=True))):
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+            # libtest writes one XML document per test binary into the same stream
+            docs = [d for d in re.split(rb"(?=<\?xml )", raw) if d.strip()] if raw.count(b"<?xml ") > 1 else [raw]
+            roots = [ET.fromstring(d) for d in docs]
+        except (ET.ParseError, OSError):
+            log(f"unreadable JUnit file skipped: {os.path.basename(path)}")
+            continue
+        for root in roots:
+            out += _cases_of(root, path, runner)
+    return out
+
+
+def _cases_of(root, path: str, runner: str) -> list[dict]:
+    out = []
+    kind = runner if runner and runner != "auto" else _dialect(root, path)
+    if kind == "cargo" and root.get("name") == "nextest-run":
+        kind = "nextest"
+    for tc in root.iter("testcase"):
+        kids = {c.tag for c in tc}
+        failed = bool(kids & {"failure", "error"})
+        out.append({
+            "runner": kind, "classname": tc.get("classname") or "", "name": tc.get("name") or "",
+            "file": tc.get("file") or "", "failed": failed,
+            "rerun_failed": failed and bool(kids & {"rerunFailure", "rerunError"}),
+            "skipped": "skipped" in kids, "time": _num(tc.get("time")),
+        })
+    return out
+
+
+def _strip_param(name: str) -> str:
+    return name.split("[", 1)[0]
+
+
+def junit_key(classname: str, name: str, file: str | None = None) -> str:
+    """pytest: dotted module/class path + '::' + test name without parameters."""
+    cls = classname.replace("/", ".").replace("::", ".")
+    if cls.endswith(".py"):
+        cls = cls[:-3]
+    return f"{cls}::{_strip_param(name)}"
+
+
+def id_key(test_id: str) -> str:
+    """The same key from a pytest id: 'tests/a/test_b.py::TestC::test_d[x]' -> 'tests.a.test_b.TestC::test_d'."""
+    parts = test_id.split("::")
+    if len(parts) == 1:
+        return junit_key("", parts[0])
+    path = parts[0][:-3] if parts[0].endswith(".py") else parts[0]
+    return junit_key(".".join([path.replace("/", ".")] + parts[1:-1]), parts[-1])
+
+
+def _segs(p: str) -> list[str]:
+    return [s for s in p.replace("\\", "/").split("/") if s and s != "."]
+
+
+def _suffix_len(a: list[str], b: list[str]) -> int:
+    n = 0
+    while n < len(a) and n < len(b) and a[-1 - n] == b[-1 - n]:
+        n += 1
+    return n
+
+
+def _unique(cands: list[tuple[int, str]]) -> str | None:
+    """The best-scored id when it is the only one with that score."""
+    if not cands:
+        return None
+    best = max(s for s, _ in cands)
+    top = {i for s, i in cands if s == best}
+    return next(iter(top)) if len(top) == 1 else None
+
+
+def _rust_shape(test_id: str):
+    """('lib' | 'test:<name>' | 'bin:<name>', crate dir, modules, test name) of a cargo id."""
+    parts = test_id.split("::")
+    if len(parts) < 2:
+        return None
+    segs, inline, name = _segs(parts[0]), parts[1:-1], parts[-1]
+    if "tests" in segs:                                  # an integration test target
+        k = len(segs) - 1 - segs[::-1].index("tests")
+        rest = segs[k + 1:]
+        stem = rest[0][:-3] if len(rest) == 1 else rest[0]
+        return f"test:{stem}", "/".join(segs[:k]), tuple(inline), name
+    if "src" not in segs:
+        return None
+    k = len(segs) - 1 - segs[::-1].index("src")
+    crate, rest = "/".join(segs[:k]), segs[k + 1:]
+    kind = "lib"
+    if rest[:1] == ["bin"]:
+        kind, rest = f"bin:{rest[1][:-3] if len(rest) == 2 else rest[1]}", []
+    elif rest == ["main.rs"]:
+        kind, rest = "bin:main", []
+    mods = []
+    if rest and rest[-1] not in ("lib.rs", "main.rs"):
+        mods = rest[:-1] + ([] if rest[-1] == "mod.rs" else [rest[-1][:-3]])
+    return kind, crate, tuple(mods) + tuple(inline), name
+
+
+def go_modules(repo_root: str) -> dict[str, str]:
+    """{module path: its folder, repository-relative} from the checkout's go.mod files."""
+    out = {}
+    for dirpath, dirs, files in os.walk(repo_root):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("vendor", "node_modules", "testdata")]
+        if "go.mod" in files:
+            try:
+                with open(os.path.join(dirpath, "go.mod"), errors="replace") as f:
+                    m = re.search(r"^\s*module\s+(\S+)", f.read(), re.M)
+            except OSError:
+                continue
+            if m:
+                rel = os.path.relpath(dirpath, repo_root).replace(os.sep, "/")
+                out[m.group(1).strip('"')] = "" if rel == "." else rel
+    return out
+
+
+class Matcher:
+    """Maps JUnit testcases to the graph's known test ids."""
+
+    def __init__(self, known, repo_root: str | None = None):
+        self.known = sorted(set(known))
+        self.go_modules = go_modules(repo_root) if repo_root else {}
+        self.by_last: dict[str, list[str]] = {}
+        for t in self.known:
+            self.by_last.setdefault(t.split("::")[-1], []).append(t)
+        self.py: dict[str, list[str]] = {}
+        for t in self.known:
+            self.py.setdefault(id_key(t), []).append(t)
+
+    def match(self, c: dict) -> str | None:
+        fn = getattr(self, "_" + c["runner"], None)
+        return fn(c) if fn else (self._pytest(c) or self._maven(c))
+
+    def _pytest(self, c):
+        cands = self.py.get(junit_key(c["classname"], c["name"]), [])
+        if len(cands) > 1:                               # parameterized: the same parameters
+            cands = [t for t in cands if t.endswith("::" + c["name"])]
+        return cands[0] if len(cands) == 1 else None
+
+    def _go(self, c):
+        """gotestsum / go-junit-report: classname = the import path, name = Test[/subtest]."""
+        name = c["name"].split("/", 1)[0]               # a subtest belongs to its test
+        imp = c["classname"]
+        mods = [m for m in self.go_modules if imp == m or imp.startswith(m + "/")]
+        if mods:                                         # the import path -> its folder, exactly
+            m = max(mods, key=len)
+            d = "/".join(_segs(self.go_modules[m] + "/" + imp[len(m):])) or "."
+            t = f"{d}::{name}"
+            return t if t in self.known else None
+        pkg, cands = _segs(imp), []                      # no go.mod at hand: by the path's end
+        for t in self.by_last.get(name, []):
+            d = _segs(t.split("::", 1)[0])
+            if d and _suffix_len(d, pkg) == len(d):
+                cands.append((len(d), t))
+        return _unique(cands)
+
+    def _nextest(self, c):
+        """nextest: classname = the binary id (`crate`, `crate::bin/x`, `crate::<test target>`)."""
+        crate, _, target = c["classname"].partition("::")
+        kind = "lib" if not target else f"bin:{target[4:]}" if target.startswith("bin/") else f"test:{target}"
+        if kind == f"bin:{crate}":
+            kind = "bin:main"
+        return self._rust(c["name"].split("::"), crate, kind)
+
+    def _cargo(self, c):
+        """libtest --format junit (one document per test binary, no binary named): a unit test's
+        classname is its module path (`crate` at the top), an integration test's is `integration`."""
+        cls, name = c["classname"], c["name"]
+        if cls == "integration":
+            return self._rust(name.split("::"), "", "test:")
+        return self._rust(([] if cls == "crate" else cls.split("::")) + [name], "", "unit")
+
+    def _rust(self, path, crate, kind):
+        mods, test = tuple(path[:-1]), path[-1]
+        cands = []
+        for t in self.by_last.get(test, []):
+            shape = _rust_shape(t)
+            if not shape or shape[2] != mods:
+                continue
+            if kind == "unit" and shape[0].startswith("test:") or kind not in ("unit", None) and not (
+                    shape[0] == kind or kind.endswith(":") and shape[0].startswith(kind)):
+                continue
+            here = shape[1].split("/")[-1].replace("-", "_") if shape[1] else ""
+            cands.append((int(bool(crate) and here == crate.replace("-", "_")), t))
+        return _unique(cands)
+
+    def _js_file(self, f: str):
+        f = "/".join(_segs(f))
+        cands = [(0, t) for t in self.known if "::" not in t and f and
+                 (t == f or t.endswith("/" + f) or f.endswith("/" + t))]
+        return _unique(cands)
+
+    def _jest(self, c):
+        """jest-junit names a file only with `addFileAttribute` (or a `{filepath}` class template)."""
+        f = c["file"] or (c["classname"] if c["classname"].endswith(JS_EXT) else "")
+        return self._js_file(f) if f else None
+
+    def _vitest(self, c):
+        return self._js_file(c["file"] or c["classname"])
+
+    def _dotnet(self, c):
+        dotted = c["classname"].split("(")[0]
+        ns, _, cls = dotted.rpartition(".")
+        classes = tuple(cls.replace("/", "+").split("+"))
+        cands = []
+        for t in self.known:
+            parts = t.split("::")
+            if tuple(parts[1:]) == classes and parts[0].endswith(".cs"):
+                words = {w for seg in _segs(parts[0])[:-1] for w in seg.split(".")}
+                cands.append((sum(w in words for w in ns.split(".")), t))   # namespace vs folders
+        return _unique(cands)
+
+    def _maven(self, c):
+        dotted = c["classname"]
+        pkg, _, cls = dotted.rpartition(".")
+        classes = cls.split("$")
+        method = re.split(r"[(\[]", c["name"], maxsplit=1)[0].strip()
+        want = tuple(classes + [method])
+        cands = []
+        for t in self.by_last.get(method, []):
+            parts = t.split("::")
+            if tuple(parts[1:]) != want or not parts[0].endswith(JVM_EXT):
+                continue
+            d = _segs(parts[0])
+            stem = d[-1].rsplit(".", 1)[0]
+            cands.append((_suffix_len(d[:-1], pkg.split(".")) + (stem == classes[0]), t))
+        return _unique(cands)
+
+    _gradle = _maven
+
+    def result(self, cases: list[dict]) -> dict:
+        """The full-suite result as graph ids. A dotnet class fails when any of its methods does."""
+        run = [c for c in cases if not c["skipped"]]
+        failed, again, passed, unmatched = set(), set(), set(), 0
+        for c in run:
+            t = self.match(c)
+            if t is None:
+                unmatched += c["failed"]
+                continue
+            if c["failed"]:
+                failed.add(t)
+                if c["rerun_failed"]:
+                    again.add(t)
+            else:
+                passed.add(t)
+        passed -= failed
+        return {"failed": sorted(failed), "rerun_failed": sorted(again), "passed": sorted(passed),
+                "count": len(run), "unmatched_failures": unmatched}
+
+
+def tests_event(cases: list[dict], args) -> dict:
+    e = common("auryn.tia.tests", args)
+    ran = [c for c in cases if not c["skipped"]]
+    step = args.test_step_seconds
+    if step is None and args.step_start:
+        step = max(0.0, time.time() - float(args.step_start))
+    wall = args.job_wall_seconds
+    if wall is None and args.job_start:
+        wall = max(0.0, time.time() - float(args.job_start))
+    e.update({"tests_run": len(ran), "tests_failed": sum(c["failed"] for c in ran),
+              "test_step_s": round(step, 1) if step is not None else None,
+              "job_wall_s": round(wall, 1) if wall is not None else None,
+              "setup_s": args.setup_seconds, "workers": args.workers})
+    return e
+
+
+# ---------------------------------------------------------------------------- the safety check
+
+def find_misses(result: dict, selections: dict, prs: list[int], state: dict, run_url: str) -> dict:
+    """ADR 0010, section 7. `result`: the full-suite result R at commit C, as graph test ids:
+       {"failed": [...], "rerun_failed": [...], "passed": [...]};
+       `selections`: {pr: artifact or None}; `prs`: merged between the last check and C;
+       `state`: {"pending": {test id: {"prs": [...], "run_url": ...}}}, kept between checks (mutated).
+    Returns the check fields (counts and dashboard) to send."""
+    failed, again, passed = set(result["failed"]), set(result["rerun_failed"]), set(result["passed"])
+    checked, unchecked = [], []
+    per_test: dict[str, list[int]] = {}   # test id -> the PRs that skipped it
+    for pr in prs:
+        art = selections.get(pr)
+        if not art:
+            unchecked.append(pr)        # no selection kept: unchecked, never safe
+            continue
+        checked.append(pr)
+        if art.get("run_all"):
+            continue                    # ran everything: no miss possible
+        chosen, was_failing = set(art.get("selected") or []), set(art.get("failing") or [])
+        known = set(art["known"]) if art.get("known") is not None else None
+        for t in failed:
+            if t in chosen or t in was_failing:
+                continue
+            if known is not None and t not in known:
+                continue                # a test the PR's selection didn't know (added since)
+            per_test.setdefault(t, []).append(pr)
+    records, confirmed, flaky = [], 0, 0
+    # earlier candidates: confirmed when they fail again in a full result, flaky when they pass
+    pending = state.setdefault("pending", {})
+    for t, p in list(pending.items()):
+        if t in failed:
+            confirmed += 1
+            records += [(pr, p["run_url"], t, "confirmed") for pr in p["prs"]]
+            pending.pop(t)
+        elif t in passed:
+            flaky += 1
+            records += [(pr, p["run_url"], t, "flaky") for pr in p["prs"]]
+            pending.pop(t)
+    new = 0
+    for t, skipped_by in per_test.items():
+        if t in pending:
+            continue
+        new += 1
+        status = "confirmed" if t in again else "candidate"   # the runner's own rerun failed too
+        confirmed += status == "confirmed"
+        records += [(pr, run_url, t, status) for pr in skipped_by]
+        if status == "candidate":
+            pending[t] = {"prs": skipped_by, "run_url": run_url, "since": now_iso()}
+    # one record per PR, run and status: its tests together
+    merged: dict[tuple, dict] = {}
+    for pr, url, t, status in records:
+        m = merged.setdefault((pr, url, status), {"pr": pr, "run_url": url, "missed": 0, "test_ids": [],
+                                                  "status": status})
+        m["test_ids"].append(t)
+        m["missed"] += 1
+    return {"prs_checked": len(checked), "prs_unchecked": len(unchecked), "misses": new,
+            "misses_confirmed": confirmed, "misses_flaky": flaky, "checked_prs": checked,
+            "unchecked_prs": unchecked, "miss_records": list(merged.values())}
+
+
+def gh_api(path: str, token: str, timeout: float = 10):
+    url = path if path.startswith("http") else os.environ.get("GITHUB_API_URL", "https://api.github.com") + path
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
+                                               "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def merged_prs(since: str | None, head: str, token: str, repo: str) -> list[dict]:
+    """The PRs merged between the last checked commit and HEAD: first-parent commits -> their PR."""
+    rng = f"{since}..{head}" if since else f"{head}~20..{head}"
+    shas = subprocess.run(["git", "log", "--first-parent", "--format=%H", rng], capture_output=True,
+                          text=True, timeout=30).stdout.split()
+    out = []
+    for sha in shas:
+        try:
+            for p in gh_api(f"/repos/{repo}/commits/{sha}/pulls", token):
+                if p.get("merged_at") and p.get("merge_commit_sha") == sha:
+                    out.append({"pr": p["number"], "head_sha": p["head"]["sha"], "merge_sha": sha})
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+    return out
+
+
+class _NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # the blob store wants no token
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new.headers.pop("Authorization", None)
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
+def fetch_selection(pr: dict, token: str, repo: str) -> dict | None:
+    """The artifact auryn-tia-selection-<pr> of the run of the PR's merged head (or its queue run)."""
+    import io
+    import zipfile
+    arts = gh_api(f"/repos/{repo}/actions/artifacts?name=auryn-tia-selection-{pr['pr']}&per_page=30",
+                  token).get("artifacts", [])
+    for a in arts:
+        if a.get("expired"):
+            continue
+        if (a.get("workflow_run") or {}).get("head_sha") not in (pr["head_sha"], pr.get("merge_sha")):
+            continue
+        req = urllib.request.Request(a["archive_download_url"], headers={"Authorization": f"Bearer {token}"})
+        with urllib.request.build_opener(_NoAuthRedirect).open(req, timeout=20) as r:
+            z = zipfile.ZipFile(io.BytesIO(r.read()))
+        return json.loads(z.read("selection.json"))
+    return None
+
+
+def load_selections_dir(d: str) -> dict:
+    """Downloaded artifacts: <d>/auryn-tia-selection-<pr>/selection.json (or <d>/<pr>.json)."""
+    out = {}
+    for p in glob.glob(os.path.join(d, "**", "*.json"), recursive=True):
+        try:
+            a = json.load(open(p))
+        except (OSError, ValueError):
+            continue
+        if a.get("pr") is not None:
+            out[int(a["pr"])] = a
+    return out
+
+
+# ---------------------------------------------------------------------------- sending
+
+def _any(v):
+    if isinstance(v, bool):
+        return {"boolValue": v}
+    if isinstance(v, int):
+        return {"intValue": str(v)}
+    if isinstance(v, float):
+        return {"doubleValue": v}
+    if isinstance(v, list):
+        return {"arrayValue": {"values": [_any(x) for x in v]}}
+    if isinstance(v, dict):
+        return {"kvlistValue": {"values": [{"key": k, "value": _any(x)} for k, x in v.items() if x is not None]}}
+    return {"stringValue": str(v)}
+
+
+def otlp_body(events: list[dict], level: str) -> dict:
+    return {"resourceLogs": [{
+        "resource": {"attributes": [
+            {"key": "service.name", "value": {"stringValue": "auryn-test-impact"}},
+            {"key": "service.version", "value": {"stringValue": os.environ.get("AURYN_ACTION_VERSION", "dev")}},
+            {"key": "auryn.telemetry.level", "value": {"stringValue": level}}]},
+        "scopeLogs": [{"scope": {"name": "auryn.tia", "version": EMITTER_VERSION}, "logRecords": [{
+            "timeUnixNano": str(int(time.time() * 1e9)), "eventName": e["event"], "severityText": "INFO",
+            "attributes": [{"key": k, "value": _any(v)} for k, v in e.items() if k != "event" and v is not None]}
+            for e in events]}]}]}
+
+
+DASHBOARD_ONLY = {"pr_number", "author_type", "listed", "checked_prs", "unchecked_prs", "miss_records"}
+
+
+def for_level(e: dict, level: str) -> dict:
+    """Leave out, before sending, what the level doesn't allow (the collector drops it anyway)."""
+    e = {k: v for k, v in e.items() if v is not None}
+    if level == "counts":
+        e = {k: v for k, v in e.items() if k not in DASHBOARD_ONLY}
+        if "time" in e:
+            e["time"] = e["time"][:10]
+    return e
+
+
+def headers_of(spec: str | None) -> dict:
+    """telemetry-headers: 'k1=v1,k2=v2' (the OTEL_EXPORTER_OTLP_HEADERS format)."""
+    out = {}
+    for part in (spec or "").split(","):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[urllib.parse.unquote(k.strip())] = urllib.parse.unquote(v.strip())
+    return out
+
+
+def oidc_token(audience: str, deadline: float) -> str | None:
+    url, req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not url or not req_token:
+        return None
+    sep = "&" if "?" in url else "?"
+    req = urllib.request.Request(f"{url}{sep}audience={urllib.parse.quote(audience, safe='')}",
+                                 headers={"Authorization": f"bearer {req_token}"})
+    with urllib.request.urlopen(req, timeout=max(0.05, deadline - time.monotonic())) as r:
+        return json.load(r)["value"]
+
+
+def send(events: list[dict], level: str, endpoint: str, headers: str | None = None,
+         budget: float = BUDGET_S, extra_headers: dict | None = None) -> bool:
+    """Print, then send once within `budget` seconds. Never raises; True when the collector took it."""
+    start = time.monotonic()
+    deadline = start + budget
+    try:
+        events = [for_level(e, level) for e in events]
+        print("::group::Auryn telemetry: what is sent", flush=True)
+        print(json.dumps({"level": level, "endpoint": endpoint or None, "events": events}, indent=2), flush=True)
+        print("::endgroup::", flush=True)
+        if not endpoint:
+            log("no endpoint set: printed only")
+            return False
+        origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlparse(endpoint))
+        try:
+            token = oidc_token(origin, deadline)
+        except Exception as e:  # noqa: BLE001 - never harm CI
+            warn(f"could not get an OIDC token ({type(e).__name__}): nothing sent")
+            return False
+        if not token:
+            if fork_pr():
+                log("no OIDC token on a fork's pull request: nothing sent")
+            else:
+                warn("no OIDC token (give the job 'permissions: id-token: write'): nothing sent")
+            return False
+        body = json.dumps(otlp_body(events, level)).encode()
+        h = {"Content-Type": "application/json", "Authorization": f"Bearer {token}",
+             "User-Agent": f"auryn-tia-telemetry/{EMITTER_VERSION}", **headers_of(headers), **(extra_headers or {})}
+        url = endpoint.rstrip("/") + ("" if endpoint.rstrip("/").endswith("/v1/logs") else "/v1/logs")
+        left = deadline - time.monotonic()
+        if left <= 0.05:
+            log("out of time before sending: nothing sent")
+            return False
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h, method="POST"),
+                                    timeout=left) as r:
+            reply = r.read().decode() or "{}"
+        note = (json.loads(reply).get("partialSuccess") or {}).get("errorMessage")
+        log(f"sent {len(events)} event(s) in {time.monotonic() - start:.2f}s" + (f" ({note})" if note else ""))
+        return True
+    except urllib.error.HTTPError as e:
+        warn(f"the collector answered {e.code}: nothing more is tried")
+    except Exception as e:  # noqa: BLE001 - never harm CI
+        warn(f"not sent ({type(e).__name__}: {e})")
+    return False
+
+
+# ---------------------------------------------------------------------------- CLI
+
+def _load_json(p: str | None):
+    if not p:
+        return None
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        log(f"unreadable JSON: {p}")
+        return None
+
+
+def _bool(v: str | None):
+    return None if v in (None, "") else v.lower() == "true"
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--level", default=os.environ.get("TELEMETRY", "off"), choices=("off", "counts", "dashboard"))
+    ap.add_argument("--endpoint", default=os.environ.get("TELEMETRY_ENDPOINT", DEFAULT_ENDPOINT))
+    ap.add_argument("--headers", default=os.environ.get("TELEMETRY_HEADERS"))
+    ap.add_argument("--public", action="store_true", default=os.environ.get("TELEMETRY_PUBLIC") == "true")
+    ap.add_argument("--budget", type=float, default=BUDGET_S)
+    ap.add_argument("--time-limit", type=float, help="seconds for the whole command (default: by command)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("selection")
+    s.add_argument("--selection", help="auryn tests-for --json output")
+    s.add_argument("--run-all", type=_bool)
+    s.add_argument("--reason-kind", choices=RUN_ALL_REASONS)
+    s.add_argument("--selection-seconds", type=float)
+    s.add_argument("--recording-seconds", type=float)
+    s.add_argument("--graph-nodes", type=int)
+    s.add_argument("--graph-edges", type=int)
+    s.add_argument("--pr", type=int)
+    s.add_argument("--author-type", choices=("agent", "person", "bot"))
+    s.add_argument("--artifact-dir", help="write the selection for the post-merge check here")
+    s.add_argument("--graph-commit")
+    s.add_argument("--known-file", help="every test id the graph knows, one per line")
+    s.add_argument("--failing-file", help="the test ids failing on the default branch, one per line")
+
+    t = sub.add_parser("tests")
+    t.add_argument("--junit", required=True, help="glob of JUnit XML files")
+    t.add_argument("--test-step-seconds", type=float)
+    t.add_argument("--step-start", help="epoch seconds when the test step started")
+    t.add_argument("--job-wall-seconds", type=float)
+    t.add_argument("--job-start", help="epoch seconds when the job started")
+    t.add_argument("--setup-seconds", type=float)
+    t.add_argument("--workers", type=int, default=1)
+
+    c = sub.add_parser("check")
+    c.add_argument("--junit", required=True, help="the full-suite JUnit result at this commit")
+    c.add_argument("--known-tests", type=int, required=True, help="tests the graph knows (90%% rule)")
+    c.add_argument("--state", required=True, help="JSON kept between checks: last checked commit, candidates")
+    c.add_argument("--prs", help="JSON [{pr, head_sha, merge_sha}] (default: git log + GitHub API)")
+    c.add_argument("--selections-dir", help="downloaded auryn-tia-selection-* artifacts (default: API)")
+    c.add_argument("--run-url", default=None)
+    c.add_argument("--runner", default="auto", choices=RUNNERS_JUNIT, help="who wrote the JUnit (default: detect)")
+
+    return ap
+
+
+TIME_LIMITS = {"selection": 15.0, "tests": 30.0, "check": 120.0}
+
+
+class _OutOfTime(BaseException):  # not an Exception: no inner `except Exception` may swallow it
+    pass
+
+
+def _time_box(seconds: float):
+    """Stop the command after `seconds` of wall-clock time (main() turns that into a warning)."""
+    if seconds > 0 and hasattr(signal, "setitimer"):
+        def stop(*_):
+            raise _OutOfTime(f"over its {seconds:g} s limit")
+        signal.signal(signal.SIGALRM, stop)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+
+
+def main(argv=None) -> int:
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--level", default=os.environ.get("TELEMETRY", "off"))
+    if pre.parse_known_args(argv)[0].level in ("off", "false", ""):
+        return 0                         # off: nothing at all, not even the arguments are read
+    try:
+        a = parser().parse_args(argv)
+    except SystemExit as e:  # a bad argument is a warning too, never a failed step
+        if e.code:
+            warn("bad arguments: nothing sent")
+        return 0
+    try:
+        _time_box(a.time_limit if a.time_limit is not None else TIME_LIMITS.get(a.cmd, 15.0))
+        if a.cmd == "selection":
+            sel = _load_json(a.selection)
+            if a.artifact_dir:
+                write_artifact(sel, a)
+            send([selection_event(sel, a)], a.level, a.endpoint, a.headers, a.budget)
+        elif a.cmd == "tests":
+            send([tests_event(junit_cases(a.junit), a)], a.level, a.endpoint, a.headers, a.budget)
+        elif a.cmd == "check":
+            ev = check(a)
+            if ev:
+                send([ev], a.level, a.endpoint, a.headers, a.budget)
+    except (Exception, _OutOfTime) as e:  # noqa: BLE001 - never harm CI
+        warn(f"skipped ({type(e).__name__}: {e})")
+    finally:
+        if hasattr(signal, "setitimer"):
+            signal.setitimer(signal.ITIMER_REAL, 0)
+    return 0
+
+
+def check(a) -> dict | None:
+    cases = junit_cases(a.junit, a.runner)
+    ran = sum(not c["skipped"] for c in cases)
+    if ran < 0.9 * a.known_tests:
+        log(f"the result covers {ran} of {a.known_tests} known tests (< 90%): no check")
+        return None
+    state = _load_json(a.state) or {}
+    repo, token = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_TOKEN", "")
+    head = os.environ.get("GITHUB_SHA") or "HEAD"
+    prs = _load_json(a.prs) if a.prs else merged_prs(state.get("last_checked"), head, token, repo)
+    if a.selections_dir:
+        have = load_selections_dir(a.selections_dir)
+        sels = {p["pr"]: have.get(p["pr"]) for p in prs}
+    else:
+        sels = {}
+        for p in prs:
+            try:
+                sels[p["pr"]] = fetch_selection(p, token, repo)
+            except Exception:  # noqa: BLE001
+                sels[p["pr"]] = None
+    run_url = a.run_url or "{}/{}/actions/runs/{}".format(
+        os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo, os.environ.get("GITHUB_RUN_ID", "0"))
+    known = set(state.get("pending", {}))
+    for art in sels.values():
+        if art:
+            known |= set(art.get("known") or art.get("selected") or [])
+    r = Matcher(known, os.getcwd()).result(cases)
+    if r["unmatched_failures"]:
+        log(f"{r['unmatched_failures']} failing test(s) matched no known test id: not checked")
+    fields = find_misses(r, sels, [p["pr"] for p in prs], state, run_url)
+    state["last_checked"] = head
+    with open(a.state, "w") as f:
+        json.dump(state, f)
+    e = common("auryn.tia.check", a)
+    e.update(fields)
+    return e
+
+
+if __name__ == "__main__":
+    sys.exit(main())
