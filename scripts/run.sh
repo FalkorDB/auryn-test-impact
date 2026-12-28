@@ -234,13 +234,18 @@ big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of th
 # selection, and on a scheduled or manual run: the backstop for what coverage can't see.
 # Sets why (non-empty: record every test), and otherwise sel, the tests in $list and since. Shard
 # jobs decide here too, each from the same graph and diff: the same decision (shard.sh checks it).
-# full-recording: code (Auryn 1.15.0+, which reports run_all_code): a push whose files needing the
-# whole suite are none of them code (a lockfile, a workflow, a manifest) keeps the coverage of the
-# tests the rest of it doesn't select. Those files change how the suite runs, not which functions a
-# test runs; the scheduled run records every test. Sets not_code to them. $1 = tests-for JSON.
+# full-recording: code (Auryn 1.15.0+, which reports run_all_code and run_all_rest): a push whose
+# files needing the whole suite are none of them code (a lockfile, a workflow, a manifest) keeps the
+# coverage of the tests the rest of it doesn't select. Those files change how the suite runs, not
+# which functions a test runs; the scheduled run records every test. Sets not_code to them, and sel
+# to the rest of the selection: its own count and time (run_all_rest), not the whole suite's.
+# $1 = tests-for JSON.
 coverage_holds() {
-  [ "${FULL_RECORDING:-any}" = code ] && jq -e 'has("run_all_code") and (.run_all_code | length) == 0' <<<"$1" >/dev/null &&
-    not_code=$(why_all "$1")
+  [ "${FULL_RECORDING:-any}" = code ] || return 1
+  jq -e '(.run_all_code | length) == 0 and (.run_all_rest | type) == "object"' <<<"$1" >/dev/null 2>&1 || return 1
+  not_code=$(why_all "$1")
+  sel=$(jq -c '.selected_tests = .run_all_rest.selected_tests | .time = .run_all_rest.time | .run_all = []
+               | .run_all_reason = null' <<<"$1")
 }
 
 decide() {
@@ -253,10 +258,8 @@ decide() {
     sel=$(AURYN_GRAPH="$g" auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json)
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null && ! coverage_holds "$sel"; then why="$(why_all "$sel")"
     elif jq -e '.known_tests == 0' <<<"$sel" >/dev/null; then why="no coverage recorded yet"
-    elif [ -n "$not_code" ]; then  # the rest of the selection, by its own size (selected_tests is every test)
-      if jq -e --argjson p "$RUN_ALL_ABOVE" '(.tests | length) * 100 >= .known_tests * $p' <<<"$sel" >/dev/null; then
-        why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests changed"
-      fi
+    # (with full-recording: code and only non-code files needing every test, sel is the rest of the
+    # selection: coverage_holds)
     elif big "$sel"; then why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests changed"
     fi
   fi
