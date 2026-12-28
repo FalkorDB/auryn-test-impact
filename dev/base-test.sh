@@ -63,7 +63,20 @@ API=fail;      check "depth-1, graph behind, the API fails: the graph's commit" 
 API=nonsense;  check "depth-1, an unknown API answer: the graph's commit" "$(base "$opened")" "$opened"
 API=behind;    check "depth-1, graph ahead but its commit not here: the event's base" "$(base 0123456789012345678901234567890123456789)" "$opened"
 
+# Auryn's --own-changes: the commit it was merged onto, however far behind the graph is; no API call
+own_changes=true
+API=ahead
+check "own changes, depth-1, graph behind: merged_onto" "$(base "$opened")" "$tip"
+check "  ... no API call" "$(asked)" none
+check "own changes, depth-1, graph ahead: merged_onto" "$(base "$later")" "$tip"
+check "own changes, graph's commit unknown: merged_onto" "$(base "")" "$tip"
+own_changes=false
+
 cd "$work/repo" || exit 1
+own_changes=true
+API=ahead; check "own changes, with the history, graph behind: merged_onto" "$(base "$opened")" "$tip"
+check "  ... so only its own files" "$(git diff --name-only "$(base "$opened")" HEAD)" mine
+own_changes=false
 git checkout -q main; git merge -q --no-ff -m other "$(git commit-tree -p "$opened" -m x "$opened^{tree}")"
 check "a merge of something else: the event's base" "$(merged_onto)" "$opened"
 API=ahead; check "  ... pr_base too, the graph behind or not" "$(base "$side")$(asked)" "${opened}none"
