@@ -30,6 +30,18 @@ case "${TELEMETRY:-off}" in
   off|false|'') ;;
   *) echo "::warning title=Auryn telemetry::telemetry: '$(tr -cd '[:alnum:]_-' <<<"$TELEMETRY")' is not off, counts or dashboard: nothing is sent." ;;
 esac
+# Our collector takes public repositories only, for now: from another, with our endpoint, nothing
+# (one notice per job; telemetry.py keeps the same rule for the report step). Your own endpoint: any.
+if [ "$tlevel" != off ] && [ "$(sed -E 's#^(https?://[^/]+).*#\1#' <<<"${TELEMETRY_ENDPOINT:-https://tia-telemetry.falkordb.com}")" = https://tia-telemetry.falkordb.com ]; then
+  vis=$(jq -r '.repository.visibility // (if .repository.private == true then "private" elif .repository.private == false then "public" else "" end)' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || true)
+  if [ -n "$vis" ] && [ "$vis" != public ]; then
+    tlevel=off
+    if [ ! -e "$RUNNER_TEMP/auryn-telemetry-public-only" ]; then
+      echo "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped"
+      : > "$RUNNER_TEMP/auryn-telemetry-public-only"
+    fi
+  fi
+fi
 telemetry() {  # $@ = the telemetry.py subcommand and its arguments
   [ "$tlevel" = off ] && return 0
   local py="$RUNNER_TEMP/auryn-venv/bin/python" rc=0; [ -x "$py" ] || py=python3
@@ -38,7 +50,8 @@ telemetry() {  # $@ = the telemetry.py subcommand and its arguments
 }
 telemetry_sel() {  # $1 = the tests-for JSON, then the selection arguments
   [ "$tlevel" = off ] && return 0
-  printf '%s' "$1" > "$RUNNER_TEMP/auryn-selection.json"
+  printf '%s' "$1" > "$RUNNER_TEMP/auryn-selection.json" 2>/dev/null || {
+    echo "::warning title=Auryn telemetry::couldn't write the selection for telemetry; CI is unaffected."; return 0; }
   jq '.known_tests // 0' <<<"$1" > "$RUNNER_TEMP/auryn-telemetry-known" 2>/dev/null || true
   shift
   telemetry selection --selection "$RUNNER_TEMP/auryn-selection.json" "$@"
@@ -258,7 +271,11 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
   fi
   # a push's recording is Auryn's own cost; whole = a full recording
   if [ -n "$why" ]; then
-    telemetry selection --run-all true --reason-kind full_recording --recording-seconds "$(since "$t0")"
+    if [ -n "$sel" ]; then  # a build file or the threshold: the selection's counts and estimates still hold
+      telemetry_sel "$sel" --run-all true --reason-kind full_recording --recording-seconds "$(since "$t0")"
+    else
+      telemetry selection --run-all true --reason-kind full_recording --recording-seconds "$(since "$t0")"
+    fi
   else
     telemetry_sel "$sel" --run-all false --recording-seconds "$(since "$t0")"
   fi

@@ -4,11 +4,17 @@ The action can send a few numbers per run, so your repository and your org get a
 time the selection saved and its safety record (the post-merge check of every merged pull request).
 It is **off by default**. Off, the action sends nothing, requests no token and runs no telemetry code.
 
+**Public repositories only, for now.** Our collector accepts public repositories only; private
+repositories, with org pages behind a GitHub sign-in, come later. In a private or internal
+repository the action logs one notice ("telemetry accepts public repositories only for now;
+skipped") and sends nothing: no token request, no network. Your own collector
+(`telemetry-endpoint`) takes any repository.
+
 | `telemetry` | What is sent | Where it shows |
 |---|---|---|
 | `off` (default) | nothing | |
 | `counts` | anonymous numbers: tests known, selected and run, estimated and measured seconds, why a run took the whole suite | one "unlisted repositories" line on the public page |
-| `dashboard` | the same, plus the pull request number, the author type (`agent`, `person` or `bot`) and, for a miss, the missed test ids | your repository's page and your org's page, for members of the org; `telemetry-public: true` lists a public repository |
+| `dashboard` | the same, plus the pull request number, the author type (`agent`, `person` or `bot`) and, for a miss, the missed test ids | with `telemetry-public: true`, your repository's public page, counted in the public totals (org pages, for members, come with private repositories) |
 
 **Never sent, at any level:** source code, file paths, function names, branch names, commit
 messages, people's names, logins or emails. The payload is printed in the job log (a group named
@@ -57,8 +63,8 @@ artifact (`auryn-tia-selection-<pr>`, 30 days) for that check.
 `report` inputs: `junit` (a glob, required), `telemetry`, `telemetry-public`, `telemetry-endpoint`,
 `telemetry-headers` (as the main step), `runner` (who wrote the JUnit: `auto`, `pytest`, `go`,
 `cargo`, `nextest`, `jest`, `vitest`, `dotnet`, `maven`, `gradle`), `workers` (machines or processes
-the tests ran on side by side), `test-step-start` (epoch seconds when the test step started; empty
-= the job's start) and `github-token`.
+the tests ran on side by side), `test-step-start` (epoch seconds when the test step started; empty:
+no test-step time is sent) and `github-token`.
 
 **`id-token: write` reaches every step of the job**, the tests included, and a pull request can
 change its tests. GitHub gives a fork's pull request no token, so this concerns branches of your own
@@ -76,6 +82,19 @@ service trusts this repository's tokens, pin its trust policy to the default bra
   telemetry step runs with `continue-on-error`.
 - A `telemetry` value other than `off`, `counts` or `dashboard` is a warning, and nothing is sent.
 
+## Beta limits
+
+The post-merge check errs toward "unchecked", never toward "safe":
+
+- A merged pull request counts as checked only when its kept selection lists every test the graph
+  knew. Until Auryn exposes those ids to the action, merged pull requests show as unchecked.
+- It needs the history since the last check (`fetch-depth: 0`, or deep enough); without it, or if
+  the GitHub API fails, it skips the check and keeps its checkpoint. It also skips when a failing
+  test matches no known test id, or when the graph's test count is unknown.
+- One test workflow per repository: matrix jobs or several suites share the selection artifact
+  and the check's state. Pull requests merged through a merge queue show as unchecked, and the
+  shard and merge recording modes send no selection event.
+
 ## Your own collector
 
 The events are OpenTelemetry log records (OTLP/HTTP, JSON). `telemetry-endpoint` sends them to your
@@ -86,5 +105,5 @@ to your endpoint's origin.
 
 ## Deleting your data
 
-An org admin deletes the org's data from the site's Setup page, or by writing to
+Delete a repository's data from one of its workflows (see the data-use page), or write to
 <info@falkordb.com>. Records are kept 13 months.

@@ -246,7 +246,7 @@ runs:
         if-no-files-found: ignore
     # Telemetry: the selection a post-merge check compares with (ADR 0010, section 7). 30 days.
     - name: Keep the selection for the post-merge check
-      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.action != 'closed'
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com')) && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.action != 'closed'
       continue-on-error: true
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:

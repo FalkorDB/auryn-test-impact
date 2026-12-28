@@ -86,6 +86,38 @@ has "run.sh, the emitter fails (exit 3): a warning" "$out" "telemetry skipped (e
 has "run.sh, the emitter fails: the step carries on under set -e" "$out" "done"
 check "run.sh, counts: the known-tests count for the check" "$(cat "$RUNNER_TEMP/auryn-telemetry-known")" 3
 
+# ---- public repositories only, for now: a private repository with our endpoint sends nothing
+echo '{"repository": {"visibility": "private", "private": true}}' > "$work/private.json"
+echo '{"repository": {"visibility": "public", "private": false}}' > "$work/public.json"
+rm -f "$work/ran"; rm -rf "$RUNNER_TEMP"; mkdir -p "$RUNNER_TEMP"
+out=$(TELEMETRY=counts GITHUB_EVENT_PATH="$work/private.json" PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  telemetry selection --run-all true; telemetry_sel '{}' --run-all false; echo done" 2>&1)
+check "run.sh, a private repository: one notice, then carries on" "$out" \
+  "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped
+done"
+check "run.sh, a private repository: no process" "$([ -e "$work/ran" ] && echo ran || echo none)" none
+out=$(TELEMETRY=counts GITHUB_EVENT_PATH="$work/private.json" PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  echo done" 2>&1)
+check "run.sh, a private repository: the notice once per job" "$out" "done"
+out=$(TELEMETRY=counts TELEMETRY_ENDPOINT="$url" GITHUB_EVENT_PATH="$work/private.json" PATH="$work/bin:$PATH" \
+  bash -euo pipefail -c "$block
+  telemetry selection --run-all true" 2>&1)
+check "run.sh, a private repository, its own endpoint: sends" "$([ -e "$work/ran" ] && echo ran || echo none)" ran
+rm -f "$work/ran"
+out=$(TELEMETRY=counts GITHUB_EVENT_PATH="$work/public.json" PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  telemetry selection --run-all true" 2>&1)
+check "run.sh, a public repository, our endpoint: sends" "$([ -e "$work/ran" ] && echo ran || echo none)" ran
+rm -rf "$RUNNER_TEMP"; mkdir -p "$RUNNER_TEMP"; reset
+out=$(GITHUB_EVENT_PATH="$work/private.json" emit --level counts selection --selection "$work/sel.json")
+check "emitter, a private repository, our endpoint: one notice, exit 0" "$out" \
+  "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped
+exit=0"
+check "  ... no token request, no network" "$(requests)" 0
+out=$(GITHUB_EVENT_PATH="$work/private.json" emit --level counts tests --junit "$work/none.xml")
+check "  ... the next step: no second notice" "$out" "exit=0"
+out=$(GITHUB_EVENT_PATH="$work/private.json" emit --level counts --endpoint "$url" selection --selection "$work/sel.json")
+check "emitter, a private repository, its own endpoint: sent" "$(requests)" 2
+
 # ---- counts: one token request for the collector's origin, one event, the payload printed first
 reset
 out=$(GITHUB_EVENT_PATH="" emit --level counts --endpoint "$url" selection --selection "$work/sel.json" --pr 7)

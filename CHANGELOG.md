@@ -16,5 +16,7 @@ This file lists what is merged and not yet released.
 - The job needs `id-token: write` (a GitHub OIDC token proves the repository and run). The payload
   is printed in the log before it is sent; never source, paths, function or branch names, commit
   messages, names, logins or emails. See [Telemetry](docs/telemetry.md).
+- Public repositories only, for now: in a private or internal repository, with the default
+  endpoint, one notice and nothing sent (no token request, no network). Your own endpoint takes any.
 - Off is a strict no-op: no process, no file, no token request, no network. On, nothing can fail
   or hold the job: one 2-second attempt, a wall-clock limit per command, and any failure is a warning.

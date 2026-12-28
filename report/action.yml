@@ -20,7 +20,7 @@ inputs:
     description: Machines or processes the tests ran on side by side.
     default: "1"
   test-step-start:
-    description: Epoch seconds when the test step started (e.g. a step that runs `date +%s` into an output). Empty = the job's start.
+    description: Epoch seconds when the test step started (e.g. a step that runs `date +%s` into an output). Empty = no test-step time is sent.
     default: ""
   github-token:
     description: "The post-merge check lists the merged PRs and their selection artifacts (needs 'actions: read')."
@@ -29,7 +29,7 @@ runs:
   using: composite
   steps:
     - name: Send the tests event
-      if: inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard'
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com'))
       continue-on-error: true
       shell: bash
       env:
@@ -50,12 +50,12 @@ runs:
     # run) in a cache entry of its own: the graph's entry is saved before this step runs.
     - name: Restore the check's state
       id: state
-      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event_name != 'pull_request'
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event_name != 'pull_request'
       continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: ${{ runner.temp }}/auryn-tia-check
-        key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}
+        key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: auryn-tia-check-
     - name: Post-merge safety check
       if: steps.state.outcome == 'success'
@@ -83,4 +83,4 @@ runs:
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
         path: ${{ runner.temp }}/auryn-tia-check
-        key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}
+        key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

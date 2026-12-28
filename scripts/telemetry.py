@@ -12,6 +12,8 @@ Three events, one per step, each sent as one OTLP/HTTP log record (JSON):
 
 Rules it keeps, whatever happens:
   - nothing is sent unless --level is counts or dashboard;
+  - our collector takes public repositories only for now: from any other, with the default endpoint,
+    nothing is sent (no token request) and one notice per job says so;
   - no OIDC token (a fork's pull request, or no `id-token: write`) = nothing sent, one log line;
   - one attempt, 2 seconds in all including the token request, no retries;
   - a wall-clock limit for the whole command (--time-limit; 15 s, 30 s for tests, 120 s for check);
@@ -64,6 +66,32 @@ def log(msg: str):
 def warn(msg: str):
     """A failure: a warning annotation on the run, never an error."""
     print(f"::warning title=Auryn telemetry::{msg.replace('%', '%25')}; CI is unaffected", flush=True)
+
+
+def _origin(url: str) -> str:
+    u = urllib.parse.urlparse(url or "")
+    return f"{u.scheme}://{u.netloc}".lower()
+
+
+def public_only_skip(endpoint: str) -> bool:
+    """Our collector takes public repositories only, for now (phase 1). From a private or internal
+    repository, with our endpoint, send nothing: one notice per job, no token request, no network.
+    Your own endpoint (telemetry-endpoint) takes any repository."""
+    if not endpoint or _origin(endpoint) != _origin(DEFAULT_ENDPOINT):
+        return False
+    repo = event_payload().get("repository") or {}
+    vis = repo.get("visibility") or {True: "private", False: "public"}.get(repo.get("private"))
+    if vis in (None, "public"):        # unknown (not a GitHub run): the collector decides
+        return False
+    mark = os.path.join(os.environ.get("RUNNER_TEMP") or "/tmp", "auryn-telemetry-public-only")
+    if not os.path.exists(mark):
+        print("::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped",
+              flush=True)
+        try:
+            open(mark, "w").close()
+        except OSError:
+            pass
+    return True
 
 
 def fork_pr() -> bool:
@@ -407,8 +435,9 @@ class Matcher:
 
     def _pytest(self, c):
         cands = self.py.get(junit_key(c["classname"], c["name"]), [])
-        if len(cands) > 1:                               # parameterized: the same parameters
-            cands = [t for t in cands if t.endswith("::" + c["name"])]
+        exact = [t for t in cands if t.endswith("::" + c["name"])]   # the same parameters
+        # else only a whole-test id (no parameters) may stand for a case: never another case
+        cands = exact or [t for t in cands if "[" not in t.rsplit("::", 1)[-1]]
         return cands[0] if len(cands) == 1 else None
 
     def _go(self, c):
@@ -540,6 +569,12 @@ def tests_event(cases: list[dict], args) -> dict:
 
 # ---------------------------------------------------------------------------- the safety check
 
+def _covered(test_id: str, ids: set) -> bool:
+    """A test id is in a set when it, its whole test (no parameters) or its file is."""
+    whole = test_id.split("[", 1)[0]
+    return test_id in ids or whole in ids or test_id.split("::", 1)[0] in ids
+
+
 def find_misses(result: dict, selections: dict, prs: list[int], state: dict, run_url: str) -> dict:
     """ADR 0010, section 7. `result`: the full-suite result R at commit C, as graph test ids:
        {"failed": [...], "rerun_failed": [...], "passed": [...]};
@@ -551,18 +586,18 @@ def find_misses(result: dict, selections: dict, prs: list[int], state: dict, run
     per_test: dict[str, list[int]] = {}   # test id -> the PRs that skipped it
     for pr in prs:
         art = selections.get(pr)
-        if not art:
-            unchecked.append(pr)        # no selection kept: unchecked, never safe
+        if not art or (not art.get("run_all") and art.get("known") is None):
+            unchecked.append(pr)        # no selection kept, or not the tests it knew: never safe
             continue
         checked.append(pr)
         if art.get("run_all"):
             continue                    # ran everything: no miss possible
         chosen, was_failing = set(art.get("selected") or []), set(art.get("failing") or [])
-        known = set(art["known"]) if art.get("known") is not None else None
+        known = set(art["known"])
         for t in failed:
-            if t in chosen or t in was_failing:
+            if _covered(t, chosen) or _covered(t, was_failing):
                 continue
-            if known is not None and t not in known:
+            if not _covered(t, known):
                 continue                # a test the PR's selection didn't know (added since)
             per_test.setdefault(t, []).append(pr)
     records, confirmed, flaky = [], 0, 0
@@ -610,16 +645,15 @@ def gh_api(path: str, token: str, timeout: float = 10):
 def merged_prs(since: str | None, head: str, token: str, repo: str) -> list[dict]:
     """The PRs merged between the last checked commit and HEAD: first-parent commits -> their PR."""
     rng = f"{since}..{head}" if since else f"{head}~20..{head}"
-    shas = subprocess.run(["git", "log", "--first-parent", "--format=%H", rng], capture_output=True,
-                          text=True, timeout=30).stdout.split()
+    git = subprocess.run(["git", "log", "--first-parent", "--format=%H", rng], capture_output=True,
+                         text=True, timeout=30)
+    if git.returncode:   # e.g. a depth-1 checkout: unknown merges, so no check and no new checkpoint
+        raise RuntimeError(f"git log {rng} failed (the check needs the history since the last check)")
     out = []
-    for sha in shas:
-        try:
-            for p in gh_api(f"/repos/{repo}/commits/{sha}/pulls", token):
-                if p.get("merged_at") and p.get("merge_commit_sha") == sha:
-                    out.append({"pr": p["number"], "head_sha": p["head"]["sha"], "merge_sha": sha})
-        except (urllib.error.URLError, OSError, ValueError):
-            pass
+    for sha in git.stdout.split():   # an API failure raises too: the checkpoint stays where it was
+        for p in gh_api(f"/repos/{repo}/commits/{sha}/pulls", token):
+            if p.get("merged_at") and p.get("merge_commit_sha") == sha:
+                out.append({"pr": p["number"], "head_sha": p["head"]["sha"], "merge_sha": sha})
     return out
 
 
@@ -729,6 +763,20 @@ def headers_of(spec: str | None) -> dict:
     return out
 
 
+def _read(r, deadline: float, limit: int = 1 << 20) -> bytes:
+    """The whole body by `deadline` (a socket timeout bounds each wait, not a trickle)."""
+    out = b""
+    while True:
+        if time.monotonic() > deadline:
+            raise TimeoutError("out of time reading the answer")
+        chunk = r.read1(16384) if hasattr(r, "read1") else r.read(16384)
+        if not chunk:
+            return out
+        out += chunk
+        if len(out) > limit:
+            raise ValueError("answer too large")
+
+
 def oidc_token(audience: str, deadline: float) -> str | None:
     url, req_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL"), os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
     if not url or not req_token:
@@ -737,7 +785,7 @@ def oidc_token(audience: str, deadline: float) -> str | None:
     req = urllib.request.Request(f"{url}{sep}audience={urllib.parse.quote(audience, safe='')}",
                                  headers={"Authorization": f"bearer {req_token}"})
     with urllib.request.urlopen(req, timeout=max(0.05, deadline - time.monotonic())) as r:
-        return json.load(r)["value"]
+        return json.loads(_read(r, deadline))["value"]
 
 
 def send(events: list[dict], level: str, endpoint: str, headers: str | None = None,
@@ -775,7 +823,7 @@ def send(events: list[dict], level: str, endpoint: str, headers: str | None = No
             return False
         with urllib.request.urlopen(urllib.request.Request(url, data=body, headers=h, method="POST"),
                                     timeout=left) as r:
-            reply = r.read().decode() or "{}"
+            reply = _read(r, deadline).decode() or "{}"
         note = (json.loads(reply).get("partialSuccess") or {}).get("errorMessage")
         log(f"sent {len(events)} event(s) in {time.monotonic() - start:.2f}s" + (f" ({note})" if note else ""))
         return True
@@ -872,6 +920,8 @@ def main(argv=None) -> int:
         if pre.parse_known_args(argv)[0].level in off:
             return 0                     # off: nothing at all, not even the arguments are read
         a = parser().parse_args(argv)
+        if public_only_skip(a.endpoint):
+            return 0
     except SystemExit as e:  # a bad argument is a warning too, never a failed step
         if e.code:                       # (a malformed --level too: it isn't off)
             warn("bad arguments: nothing sent")
@@ -900,6 +950,9 @@ def main(argv=None) -> int:
 def check(a) -> dict | None:
     cases = junit_cases(a.junit, a.runner)
     ran = sum(not c["skipped"] for c in cases)
+    if a.known_tests <= 0:
+        log("the graph's test count is unknown: no check")
+        return None
     if ran < 0.9 * a.known_tests:
         log(f"the result covers {ran} of {a.known_tests} known tests (< 90%): no check")
         return None
@@ -924,8 +977,9 @@ def check(a) -> dict | None:
         if art:
             known |= set(art.get("known") or art.get("selected") or [])
     r = Matcher(known, os.getcwd()).result(cases)
-    if r["unmatched_failures"]:
-        log(f"{r['unmatched_failures']} failing test(s) matched no known test id: not checked")
+    if r["unmatched_failures"]:   # a failure we can't place: no verdict, and the checkpoint stays
+        log(f"{r['unmatched_failures']} failing test(s) matched no known test id: no check")
+        return None
     fields = find_misses(r, sels, [p["pr"] for p in prs], state, run_url)
     state["last_checked"] = head
     with open(a.state, "w") as f:
