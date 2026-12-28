@@ -52,7 +52,7 @@ reset() { : > "$work/requests"; rm -f "$work/requests.body"; }
 export RUNNER_TEMP="$work/tmp" GITHUB_ACTION_PATH="$here/.." GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH=""
 mkdir -p "$RUNNER_TEMP"
 export ACTIONS_ID_TOKEN_REQUEST_URL="$url/token?api-version=2.0" ACTIONS_ID_TOKEN_REQUEST_TOKEN=req
-echo '{"tests": {"t::a": []}, "known_tests": 10, "time": {"all_s": 60, "selected_s": 6}}' > "$work/sel.json"
+echo '{"tests": {"t::a": []}, "known_tests": 10, "time": {"timed_tests": 10, "all_s": 60, "selected_timed": 1, "selected_s": 6}}' > "$work/sel.json"
 emit() { python3 "$emitter" "$@" 2>&1; echo "exit=$?"; }
 
 # ---- off: the emitter itself
@@ -128,6 +128,20 @@ has "counts: the token's audience is the endpoint's origin" "$(head -1 "$work/re
   "GET /token?api-version=2.0&audience=http%3A%2F%2F127.0.0.1%3A$(cat "$work/port") bearer req"
 has "counts: the event, with the token" "$(sed -n 2p "$work/requests")" "POST /v1/logs Bearer tok"
 check "counts: two requests, no retry" "$(requests)" 2
+
+# ---- the counts' scope: the tests the action's runners recorded, never the graph's whole list
+# (a suite the runners input leaves out, or tests found by name only, would inflate the skipped)
+payload() { python3 "$emitter" --level counts --endpoint "$url/fail" selection --selection "$1" "${@:2}" 2>&1 |
+  sed -n '/^{/,/^}/p' | python3 -c 'import json, sys; e = json.load(sys.stdin)["events"][0]
+print(e.get("tests_scope"), e.get("tests_known"), e.get("tests_selected"), e.get("est_full_s"), e.get("est_selected_s"))'; }
+echo '{"tests": {"flow/a.py": [], "bench/b.py::t": [], "src/x.rs::t": []}, "known_tests": 500, "selected_tests": 3,
+  "time": {"timed_tests": 40, "all_s": 400, "selected_timed": 1, "selected_s": 10}}' > "$work/sel-runners.json"
+check "scope: the recorded tests, not the graph's 500" "$(payload "$work/sel-runners.json" --run-all false)" "recorded 40 1 400 10"
+check "scope: run-all selects every recorded test" "$(payload "$work/sel-runners.json" --run-all true)" "recorded 40 40 400 400"
+echo '{"tests": {"t::a": [], "t::b": []}, "known_tests": 3729, "selected_tests": 291}' > "$work/sel-old.json"
+check "scope: no timed tests (Auryn < 1.9.3): unscoped, no total" "$(payload "$work/sel-old.json" --run-all false)" "unscoped None 291 None None"
+check "scope: unscoped run-all: no counts" "$(payload "$work/sel-old.json" --run-all true)" "unscoped None None None None"
+check "scope: no selection at all (no recording): nothing" "$(payload /nonexistent --run-all true)" "None None None None None"
 
 # ---- failures: a warning and exit 0, in bounded time
 dead=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')

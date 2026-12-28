@@ -16,6 +16,14 @@ skipped") and sends nothing: no token request, no network. Your own collector
 | `counts` | anonymous numbers: tests known, selected and run, estimated and measured seconds, why a run took the whole suite | one "unlisted repositories" line on the public page |
 | `dashboard` | the same, plus the pull request number, the author type (`agent`, `person` or `bot`) and, for a miss, the missed test ids (without parameter labels) | with `telemetry-public: true`, your repository's public page, counted in the public totals (org pages, for members, come with private repositories) |
 
+**Which tests the counts cover.** The tests known and selected are the tests your recording
+timed: the ones the action's runners ran (the `runners` input, or every detected runner), the same
+tests the estimated seconds sum. A test the graph knows that no runner of the action records (a
+suite `runners` leaves out, a test found by its name only) is not counted, so the tests skipped
+are never inflated by tests this selection doesn't control. With an Auryn older than 1.9.3, which
+times no test, the event says `"tests_scope": "unscoped"` and sends no total: the page shows the
+tests skipped and the time saved as unknown.
+
 **Never sent, at any level:** source code, file paths, function names, branch names, commit
 messages, people's names, logins or emails. The payload is printed in the job log (a group named
 "Auryn telemetry: what is sent") before it leaves. The full field list and what is done with it:
