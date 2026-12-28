@@ -234,16 +234,29 @@ big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of th
 # selection, and on a scheduled or manual run: the backstop for what coverage can't see.
 # Sets why (non-empty: record every test), and otherwise sel, the tests in $list and since. Shard
 # jobs decide here too, each from the same graph and diff: the same decision (shard.sh checks it).
+# full-recording: code (Auryn 1.15.0+, which reports run_all_code): a push whose files needing the
+# whole suite are none of them code (a lockfile, a workflow, a manifest) keeps the coverage of the
+# tests the rest of it doesn't select. Those files change how the suite runs, not which functions a
+# test runs; the scheduled run records every test. Sets not_code to them. $1 = tests-for JSON.
+coverage_holds() {
+  [ "${FULL_RECORDING:-any}" = code ] && jq -e 'has("run_all_code") and (.run_all_code | length) == 0' <<<"$1" >/dev/null &&
+    not_code=$(why_all "$1")
+}
+
 decide() {
   local g=$1 prev=$2 from
-  why="" sel="" since=()
+  why="" sel="" since=() not_code=""
   if [ "$EVENT" != push ]; then why="a $EVENT run records every test"
   elif [ -z "$prev" ] || ! fetch "$prev"; then why="a new graph"
   else
     fetch_covered "$g"
     sel=$(AURYN_GRAPH="$g" auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json)
-    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then why="$(why_all "$sel")"
+    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null && ! coverage_holds "$sel"; then why="$(why_all "$sel")"
     elif jq -e '.known_tests == 0' <<<"$sel" >/dev/null; then why="no coverage recorded yet"
+    elif [ -n "$not_code" ]; then  # the rest of the selection, by its own size (selected_tests is every test)
+      if jq -e --argjson p "$RUN_ALL_ABOVE" '(.tests | length) * 100 >= .known_tests * $p' <<<"$sel" >/dev/null; then
+        why="$(jq '.tests | length' <<<"$sel") of $(jq .known_tests <<<"$sel") tests changed"
+      fi
     elif big "$sel"; then why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests changed"
     fi
   fi
@@ -267,6 +280,10 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
   else
     printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
       "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
+    if [ -n "${not_code:-}" ]; then
+      echo "Not re-recording every test: $not_code, none of it code (full-recording: code)."
+      printf 'Every other test keeps its coverage: %s, none of it code (`full-recording: code`).\n' "$not_code" >> "$GITHUB_STEP_SUMMARY"
+    fi
     AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
   fi
   # a push's recording is Auryn's own cost; whole = a full recording

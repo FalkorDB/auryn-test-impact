@@ -102,7 +102,10 @@ narrows what they collect.
 
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
 longer than your usual suite (add `pytest-xdist` to the install and it uses every core). It happens once:
-later pushes record only what they change.
+later pushes record only what they change. A push that changes a file needing the whole suite (a
+lockfile, a workflow) records every test again; with `full-recording: code`, only one that changes
+such code (code run once per process, a build-time generator) does, and the scheduled run records
+every test as the backstop.
 
 **3. Open a pull request.** Only the affected tests run, and the pull request gets one short
 comment, updated on each push:
@@ -395,6 +398,7 @@ All inputs are optional.
 | `comment` | `true` | Keep one short comment on the pull request with the numbers. Needs `pull-requests: write`; without it, the run only notes that it couldn't comment |
 | `comment-artifact` | `false` | With `comment` on: when the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
+| `full-recording` | `any` | On the default branch, what makes a push re-record every test's coverage: `any` change needing the whole suite, or only `code` (a lockfile, workflow or manifest then re-records the tests the rest of the push selects; the scheduled run records every test). Auryn 1.15.0+ |
 | `runners` | detected | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `jobs` | CPU count | Tests run at a time while recording coverage; lower it when the recording runs out of memory (or set `jobs` in `.auryn/tests.toml`) |
 | `shard`, `shard-args` | | A shard job of a [recording in shards](#recipes): its name, and the pytest arguments that pick its tests (added to `PYTEST_ADDOPTS`), e.g. `-m slow` |
