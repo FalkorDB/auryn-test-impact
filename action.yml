@@ -34,6 +34,9 @@ inputs:
   run-all-above:
     description: When a change affects this percentage of the tests or more, run the whole suite instead of listing them (and on the default branch, re-record every test's coverage).
     default: "90"
+  full-recording:
+    description: "On the default branch, what makes a push re-record every test's coverage. \"any\" (the default): any change that needs the whole suite. \"code\": only a change to code (once-per-process code, a build-time generator) or a missing coverage commit; a push that changes only other files needing the whole suite (a lockfile, a workflow, a manifest) re-records the tests the rest of it selects, and the scheduled run records every test. Needs Auryn 1.15.0+ (run_all_code, run_all_rest); with an older one, \"any\"."
+    default: any
   runners:
     description: The test runners to collect coverage with, space-separated (e.g. "cargo"). Empty = all detected, or those in .auryn/tests.toml.
     default: ""
@@ -198,6 +201,7 @@ runs:
         RUNNERS: ${{ inputs.runners }}
         JOBS: ${{ inputs.jobs }}
         RUN_ALL_ABOVE: ${{ inputs.run-all-above }}
+        FULL_RECORDING: ${{ inputs.full-recording }}
         DEFAULT_BRANCH: ${{ inputs.default-branch }}
         EVENT: ${{ github.event_name }}
         EVENT_ACTION: ${{ github.event.action }}

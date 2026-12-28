@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2034,SC2329  # variables and stubs the sourced functions read
+# shellcheck disable=SC2034,SC2154,SC2329  # variables and stubs the sourced functions read
 # Recording in shards, offline: the inputs' checks, the shards' decision (decide() in scripts/run.sh,
 # against a stubbed `auryn tests-for`), the plan each shard writes and the merge job's checks of the
 # downloaded shards (scripts/shard.sh). No network, no Auryn.
@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 . "$here/../scripts/shard.sh"
 # shellcheck source=scripts/report.sh
 . "$here/../scripts/report.sh"   # picked()
-eval "$(sed -n '/^decide() {$/,/^}$/p;/^big() {/,/^}$/p;/^why_all() {/,/^}$/p' "$here/../scripts/run.sh")"
+eval "$(sed -n '/^decide() {$/,/^}$/p;/^big() {/,/^}$/p;/^why_all() {/,/^}$/p;/^coverage_holds() {/,/^}$/p' "$here/../scripts/run.sh")"
 type decide >/dev/null 2>&1 || { echo "FAIL: decide() not found in run.sh"; exit 1; }
 fails=0
 check() {  # name, then a command that must succeed
@@ -50,6 +50,28 @@ EVENT=push decide g "";          check "no graph yet: full"     test "$why" = "a
 decide g gone;                   check "its commit gone: full"  test "$why" = "a new graph"
 SEL='{"tests": {}, "run_all": ["pyproject.toml"], "known_tests": 40}'; decide g prev0
 check "a build file changed: full" test "$why" = "pyproject.toml changed"
+# full-recording: code -- a push whose whole-suite files are no code keeps the other tests' coverage
+SEL='{"tests": {"t/a.py::test_1": []}, "run_all": [".github/workflows/ci.yml", "uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 1, "time": {"timed_tests": 40, "all_s": 400, "selected_timed": 1, "selected_s": 5}}, "known_tests": 40, "selected_tests": 40, "diffed_from": "cov0"}'
+decide g prev0; check "no code, full-recording any (the default): full" test "$why" = ".github/workflows/ci.yml, uv.lock changed"
+FULL_RECORDING=code decide g prev0
+check "no code, full-recording code: incremental" test -z "$why"
+check "  ... the rest of the selection listed" test "$(paste -sd' ' "$list")" = "t/a.py::test_1"
+check "  ... --since the covered commit" test "${since[*]}" = "--since cov0"
+check "  ... and why every test isn't recorded" test "$not_code" = ".github/workflows/ci.yml, uv.lock changed"
+check "  ... telemetry counts the rest, not every test" test "$(jq -c '[.selected_tests, .time.selected_s, .run_all]' <<<"$sel")" = '[1,5,[]]'
+SEL='{"tests": {}, "run_all": ["pkg/m.py"], "run_all_code": ["pkg/m.py"], "known_tests": 40}'
+FULL_RECORDING=code decide g prev0; check "code, full-recording code: full" test "$why" = "pkg/m.py changed"
+SEL='{"tests": {}, "run_all": ["uv.lock"], "known_tests": 40}'
+FULL_RECORDING=code decide g prev0; check "an Auryn without run_all_code: full" test "$why" = "uv.lock changed"
+SEL='{"tests": {}, "run_all": ["uv.lock"], "run_all_code": [], "known_tests": 40}'
+FULL_RECORDING=code decide g prev0; check "an Auryn without run_all_rest (its selection incomplete): full" test "$why" = "uv.lock changed"
+SEL='{"tests": {"a": [], "b": []}, "run_all": ["uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 2, "known_tests": 2, "time": null}, "known_tests": 1, "selected_tests": 1}'
+FULL_RECORDING=code decide g prev0; check "no code, but the rest is big: full" test "$why" = "2 of 2 tests changed"
+SEL='{"tests": {"a": []}, "run_all": ["uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 1, "time": null}, "known_tests": 40, "selected_tests": 40}'
+FULL_RECORDING=code decide g prev0; check "no code: the rest's size, not selected_tests (every test)" test -z "$why"
+SEL='{"tests": {"a": []}, "run_all": ["uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 38, "time": null}, "known_tests": 40, "selected_tests": 40}'
+FULL_RECORDING=code decide g prev0; check "no code: the rest counted by case (one test, 38 of 40 cases): full" test "$why" = "38 of 40 tests changed"
+EVENT=schedule FULL_RECORDING=code decide g prev0; check "a scheduled run: full, full-recording code too" has "$why" "a schedule run records every test"
 SEL='{"tests": {"a": [], "b": []}, "run_all": [], "known_tests": 2}'; decide g prev0
 check "a big selection: full" test "$why" = "2 of 2 tests changed"
 SEL='{"tests": {}, "run_all": [], "known_tests": 0}'; decide g prev0
