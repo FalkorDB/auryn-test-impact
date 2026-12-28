@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2034  # the variables the functions under test read
+# Opt-in telemetry (scripts/telemetry.py, run.sh's telemetry(), report/action.yml): off does nothing
+# at all (no process, no file, no token request, no network), and no failure ever fails the job: a
+# collector that is down, slow or refusing, no OIDC token, bad arguments or a slow GitHub API end
+# in a warning and exit code 0, in bounded time. A local fake OIDC issuer + collector; no network.
+set -u
+here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d)
+emitter="$here/../scripts/telemetry.py"
+fails=0
+check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (got $2, want $3)"; fails=$((fails+1)); fi; }
+has() { if grep -qF -- "$3" <<<"$2"; then echo "ok   $1"; else echo "FAIL $1 (no '$3' in: $2)"; fails=$((fails+1)); fi; }
+hasnt() { if grep -qF -- "$3" <<<"$2"; then echo "FAIL $1 ('$3' in: $2)"; fails=$((fails+1)); else echo "ok   $1"; fi; }
+
+# The fake: /token -> an OIDC token; /v1/logs -> accepted; /slow/... -> 10 s; /fail/... -> 500.
+# Every request is one line in $work/requests ("METHOD path auth").
+cat > "$work/server.py" <<'EOF'
+import http.server, json, sys, time
+log = open(sys.argv[1], "a", buffering=1)
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def answer(self, code, body):
+        b = json.dumps(body).encode()
+        self.send_response(code); self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def handle_one(self):
+        n = int(self.headers.get("content-length") or 0)
+        body = self.rfile.read(n) if n else b""
+        log.write(f"{self.command} {self.path} {self.headers.get('authorization')}\n")
+        if body:
+            open(sys.argv[1] + ".body", "wb").write(body)
+        if self.path.startswith("/slow"):
+            time.sleep(10)
+        if self.path.startswith("/fail"):
+            return self.answer(500, {})
+        if self.path.startswith("/token"):
+            return self.answer(200, {"value": "tok"})
+        return self.answer(200, {})
+    do_GET = do_POST = handle_one
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+open(sys.argv[2], "w").write(str(s.server_address[1]))
+s.serve_forever()
+EOF
+: > "$work/requests"
+python3 "$work/server.py" "$work/requests" "$work/port" & server=$!
+trap 'kill $server 2>/dev/null; wait $server 2>/dev/null; rm -rf "$work"' EXIT
+for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.1; done
+url="http://127.0.0.1:$(cat "$work/port")"
+requests() { wc -l < "$work/requests" | tr -d ' '; }
+reset() { : > "$work/requests"; rm -f "$work/requests.body"; }
+
+export RUNNER_TEMP="$work/tmp" GITHUB_ACTION_PATH="$here/.." GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH=""
+mkdir -p "$RUNNER_TEMP"
+export ACTIONS_ID_TOKEN_REQUEST_URL="$url/token?api-version=2.0" ACTIONS_ID_TOKEN_REQUEST_TOKEN=req
+echo '{"tests": {"t::a": []}, "known_tests": 10, "time": {"all_s": 60, "selected_s": 6}}' > "$work/sel.json"
+emit() { python3 "$emitter" "$@" 2>&1; echo "exit=$?"; }
+
+# ---- off: the emitter itself
+reset
+out=$(emit --level off --endpoint "$url" selection --selection "$work/sel.json")
+check "off: exit 0, nothing printed" "$out" "exit=0"
+check "off: no token request, no event" "$(requests)" 0
+out=$(TELEMETRY=off emit --endpoint "$url" tests --no-such-flag)
+check "off (env): bad arguments aren't even read" "$out" "exit=0"
+check "off (env): no request" "$(requests)" 0
+
+# ---- off: run.sh's telemetry() starts no process and writes no file
+block=$(awk '/^tlevel=off$/ {on=1} on {print} on && /^telemetry_sel\(\)/ {f=1} f && $0 == "}" {exit}' "$here/../scripts/run.sh")
+grep -q '^telemetry_sel()' <<<"$block" || { echo "FAIL: the telemetry block not found in run.sh"; exit 1; }
+mkdir -p "$work/bin"; printf '#!/bin/sh\necho ran >> "%s/ran"\nexit 3\n' "$work" > "$work/bin/python3"; chmod +x "$work/bin/python3"
+for level in off "" false; do
+  rm -f "$work/ran"; rm -rf "$RUNNER_TEMP"; mkdir -p "$RUNNER_TEMP"
+  out=$(TELEMETRY=$level PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+    telemetry selection --run-all true; telemetry_sel '{\"known_tests\": 3}' --run-all false; echo done" 2>&1)
+  check "run.sh, telemetry='$level': no warning, carries on" "$out" "done"
+  check "run.sh, telemetry='$level': no process" "$([ -e "$work/ran" ] && echo ran || echo none)" none
+  check "run.sh, telemetry='$level': no file" "$(find "$RUNNER_TEMP" -type f | wc -l | tr -d ' ')" 0
+done
+out=$(TELEMETRY=on PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  telemetry selection --run-all true; echo done" 2>&1)
+has "run.sh, telemetry='on': a warning" "$out" "::warning title=Auryn telemetry::telemetry: 'on' is not off, counts or dashboard"
+check "run.sh, telemetry='on': nothing run" "$([ -e "$work/ran" ] && echo ran || echo none)" none
+out=$(TELEMETRY=counts PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  telemetry_sel '{\"known_tests\": 3}' --run-all false; echo done" 2>&1)
+has "run.sh, the emitter fails (exit 3): a warning" "$out" "telemetry skipped (exit 3); CI is unaffected"
+has "run.sh, the emitter fails: the step carries on under set -e" "$out" "done"
+check "run.sh, counts: the known-tests count for the check" "$(cat "$RUNNER_TEMP/auryn-telemetry-known")" 3
+
+# ---- public repositories only, for now: a private repository with our endpoint sends nothing
+echo '{"repository": {"visibility": "private", "private": true}}' > "$work/private.json"
+echo '{"repository": {"visibility": "public", "private": false}}' > "$work/public.json"
+rm -f "$work/ran"; rm -rf "$RUNNER_TEMP"; mkdir -p "$RUNNER_TEMP"
+out=$(TELEMETRY=counts GITHUB_EVENT_PATH="$work/private.json" PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  telemetry selection --run-all true; telemetry_sel '{}' --run-all false; echo done" 2>&1)
+check "run.sh, a private repository: one notice, then carries on" "$out" \
+  "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped
+done"
+check "run.sh, a private repository: no process" "$([ -e "$work/ran" ] && echo ran || echo none)" none
+out=$(TELEMETRY=counts GITHUB_EVENT_PATH="$work/private.json" PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  echo done" 2>&1)
+check "run.sh, a private repository: the notice once per job" "$out" "done"
+out=$(TELEMETRY=counts TELEMETRY_ENDPOINT="$url" GITHUB_EVENT_PATH="$work/private.json" PATH="$work/bin:$PATH" \
+  bash -euo pipefail -c "$block
+  telemetry selection --run-all true" 2>&1)
+check "run.sh, a private repository, its own endpoint: sends" "$([ -e "$work/ran" ] && echo ran || echo none)" ran
+rm -f "$work/ran"
+out=$(TELEMETRY=counts GITHUB_EVENT_PATH="$work/public.json" PATH="$work/bin:$PATH" bash -euo pipefail -c "$block
+  telemetry selection --run-all true" 2>&1)
+check "run.sh, a public repository, our endpoint: sends" "$([ -e "$work/ran" ] && echo ran || echo none)" ran
+rm -rf "$RUNNER_TEMP"; mkdir -p "$RUNNER_TEMP"; reset
+out=$(GITHUB_EVENT_PATH="$work/private.json" emit --level counts selection --selection "$work/sel.json")
+check "emitter, a private repository, our endpoint: one notice, exit 0" "$out" \
+  "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped
+exit=0"
+check "  ... no token request, no network" "$(requests)" 0
+out=$(GITHUB_EVENT_PATH="$work/private.json" emit --level counts tests --junit "$work/none.xml")
+check "  ... the next step: no second notice" "$out" "exit=0"
+out=$(GITHUB_EVENT_PATH="$work/private.json" emit --level counts --endpoint "$url" selection --selection "$work/sel.json")
+check "emitter, a private repository, its own endpoint: sent" "$(requests)" 2
+
+# ---- counts: one token request for the collector's origin, one event, the payload printed first
+reset
+out=$(GITHUB_EVENT_PATH="" emit --level counts --endpoint "$url" selection --selection "$work/sel.json" --pr 7)
+has "counts: exit 0" "$out" "exit=0"
+has "counts: the payload is printed" "$out" '"tests_known": 10'
+hasnt "counts: no PR number" "$(cat "$work/requests.body" 2>/dev/null)" "pr_number"
+has "counts: the token's audience is the endpoint's origin" "$(head -1 "$work/requests")" \
+  "GET /token?api-version=2.0&audience=http%3A%2F%2F127.0.0.1%3A$(cat "$work/port") bearer req"
+has "counts: the event, with the token" "$(sed -n 2p "$work/requests")" "POST /v1/logs Bearer tok"
+check "counts: two requests, no retry" "$(requests)" 2
+
+# ---- failures: a warning and exit 0, in bounded time
+dead=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+out=$(emit --level counts --endpoint "http://127.0.0.1:$dead" selection --selection "$work/sel.json")
+has "collector down: exit 0" "$out" "exit=0"
+has "collector down: a warning" "$out" "::warning title=Auryn telemetry::not sent (URLError"
+reset
+out=$(emit --level counts --endpoint "$url/fail" selection --selection "$work/sel.json")
+has "collector answers 500: a warning, exit 0" "$out" "the collector answered 500"
+check "collector answers 500: no retry" "$(grep -c "POST" "$work/requests")" 1
+t0=$(date +%s)
+out=$(ACTIONS_ID_TOKEN_REQUEST_URL="$url/slow/token" emit --level counts --endpoint "$url" selection --selection "$work/sel.json")
+check "slow token service: done within the 2 s budget (+1)" "$(( $(date +%s) - t0 <= 3 ))" 1
+has "slow token service: a warning, exit 0" "$out" "::warning title=Auryn telemetry::could not get an OIDC token (TimeoutError)"
+has "  ... exit 0" "$out" "exit=0"
+out=$(env -u ACTIONS_ID_TOKEN_REQUEST_URL python3 "$emitter" --level counts --endpoint "$url" selection --selection "$work/sel.json" 2>&1)
+has "no OIDC token: a warning naming id-token: write" "$out" "give the job 'permissions: id-token: write'"
+echo '{"pull_request": {"number": 1, "head": {"repo": {"full_name": "fork/r"}}, "base": {"repo": {"full_name": "o/r"}}}}' > "$work/fork.json"
+out=$(GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$work/fork.json" env -u ACTIONS_ID_TOKEN_REQUEST_URL \
+  python3 "$emitter" --level counts --endpoint "$url" selection --selection "$work/sel.json" 2>&1)
+has "a fork's pull request: no token expected, one log line" "$out" "no OIDC token on a fork's pull request"
+hasnt "  ... no warning" "$out" "::warning"
+out=$(emit --level counts tests --no-such-flag)
+has "bad arguments: a warning" "$out" "::warning title=Auryn telemetry::bad arguments"
+has "  ... exit 0" "$out" "exit=0"
+out=$(TELEMETRY=counts emit --level)
+has "a --level with no value: a warning" "$out" "bad arguments"
+has "  ... exit 0" "$out" "exit=0"
+out=$(emit --level loud selection)
+has "an unknown level: a warning, exit 0" "$out" "bad arguments"
+# the wall-clock limit: the check's GitHub API never answers
+cat > "$work/r.xml" <<'EOF'
+<testsuites><testsuite name="pytest"><testcase classname="t" name="a" time="1"/></testsuite></testsuites>
+EOF
+echo '[{"pr": 1, "head_sha": "a", "merge_sha": "b"}]' > "$work/prs.json"
+t0=$(date +%s)
+out=$(GITHUB_API_URL="$url/slow" GITHUB_REPOSITORY=o/r emit --level counts --endpoint "$url" --time-limit 1 \
+  check --junit "$work/r.xml" --known-tests 1 --state "$work/state.json" --prs "$work/prs.json")
+check "a slow GitHub API: stopped at the time limit" "$(( $(date +%s) - t0 <= 3 ))" 1
+has "  ... a warning" "$out" "over its 1 s limit"
+has "  ... exit 0" "$out" "exit=0"
+
+# ---- the action's own steps: every telemetry step runs only at counts or dashboard
+gate="inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard'"
+check "action.yml: no step gated on != 'off'" "$(grep -c "telemetry != 'off'" "$here/../action.yml" "$here/../report/action.yml" | awk -F: '{s+=$2} END {print s}')" 0
+check "action.yml: the selection upload is gated" "$(grep -cF "$gate" "$here/../action.yml")" 1
+check "report/action.yml: the tests event and the check's state are gated" "$(grep -cF "$gate" "$here/../report/action.yml")" 2
+
+[ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

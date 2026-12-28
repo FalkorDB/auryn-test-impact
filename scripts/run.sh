@@ -21,6 +21,43 @@ set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+# Opt-in telemetry (ADR 0010; scripts/telemetry.py): one event per step, printed in the log first,
+# 2 s to send and a wall-clock limit in all. It never changes the selection, the outputs or the exit
+# code. Off (the default) does nothing at all: no file, no process, no token request, no network.
+tlevel=off
+case "${TELEMETRY:-off}" in
+  counts|dashboard) tlevel=$TELEMETRY ;;
+  off|false|'') ;;
+  *) echo "::warning title=Auryn telemetry::telemetry: '$(tr -cd '[:alnum:]_-' <<<"$TELEMETRY")' is not off, counts or dashboard: nothing is sent." ;;
+esac
+# Our collector takes public repositories only, for now: from another, with our endpoint, nothing
+# (one notice per job; telemetry.py keeps the same rule for the report step). Your own endpoint: any.
+if [ "$tlevel" != off ] && [ "$(sed -E 's#^(https?://[^/]+).*#\1#' <<<"${TELEMETRY_ENDPOINT:-https://tia-telemetry.falkordb.com}")" = https://tia-telemetry.falkordb.com ]; then
+  vis=$(jq -r '.repository.visibility // (if .repository.private == true then "private" elif .repository.private == false then "public" else "" end)' "${GITHUB_EVENT_PATH:-/dev/null}" 2>/dev/null || true)
+  if [ -n "$vis" ] && [ "$vis" != public ]; then
+    tlevel=off
+    if [ ! -e "$RUNNER_TEMP/auryn-telemetry-public-only" ]; then
+      echo "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped"
+      : > "$RUNNER_TEMP/auryn-telemetry-public-only" 2>/dev/null || true
+    fi
+  fi
+fi
+telemetry() {  # $@ = the telemetry.py subcommand and its arguments
+  [ "$tlevel" = off ] && return 0
+  local py="$RUNNER_TEMP/auryn-venv/bin/python" rc=0; [ -x "$py" ] || py=python3
+  "$py" "$GITHUB_ACTION_PATH/scripts/telemetry.py" --level "$tlevel" "$@" || rc=$?
+  [ "$rc" = 0 ] || echo "::warning title=Auryn telemetry::telemetry skipped (exit $rc); CI is unaffected."
+}
+telemetry_sel() {  # $1 = the tests-for JSON, then the selection arguments
+  [ "$tlevel" = off ] && return 0
+  printf '%s' "$1" > "$RUNNER_TEMP/auryn-selection.json" 2>/dev/null || {
+    echo "::warning title=Auryn telemetry::couldn't write the selection for telemetry; CI is unaffected."; return 0; }
+  jq '.known_tests // 0' <<<"$1" > "$RUNNER_TEMP/auryn-telemetry-known" 2>/dev/null || true
+  shift
+  telemetry selection --selection "$RUNNER_TEMP/auryn-selection.json" "$@"
+}
+now() { date +%s.%N; }
+since() { awk -v a="$1" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }'; }
 # One line: no newline may start another output in $GITHUB_OUTPUT, or another ::command::.
 oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
@@ -222,6 +259,7 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
   only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
   [ -z "$JOBS" ] || only+=(--jobs "$JOBS")   # tests run at a time (memory: fewer)
   decide "$g" "$2"
+  local t0; t0=$(now)
   if [ -n "$why" ]; then
     echo "Recording every test's coverage: $why."
     AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"}
@@ -230,6 +268,16 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
     printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
       "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
     AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
+  fi
+  # a push's recording is Auryn's own cost; whole = a full recording
+  if [ -n "$why" ]; then
+    if [ -n "$sel" ]; then  # a build file or the threshold: the selection's counts and estimates still hold
+      telemetry_sel "$sel" --run-all true --reason-kind full_recording --recording-seconds "$(since "$t0")"
+    else
+      telemetry selection --run-all true --reason-kind full_recording --recording-seconds "$(since "$t0")"
+    fi
+  else
+    telemetry_sel "$sel" --run-all false --recording-seconds "$(since "$t0")"
   fi
 }
 
@@ -349,6 +397,7 @@ case "$EVENT:$EVENT_ACTION" in
       out selected ""; out total ""; out summary "$line"
       sel="" all=true why="$2" selected="" total="" detail="$1"
       report
+      telemetry selection --run-all true --reason-kind no_recording --artifact-dir "$RUNNER_TEMP/auryn-tia-selection"
       exit 0
     }
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
@@ -407,6 +456,7 @@ case "$EVENT:$EVENT_ACTION" in
     # it and runs only the selected tests, so a module skipped at import there doesn't stop pytest
     plugin=(); case "$(auryn tests-for --help 2>/dev/null || true)" in
       *--pytest-plugin*) plugin=(--pytest-plugin "$plugin_dir") ;; esac
+    sel_t0=$(now)
     sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"})
     echo "$sel"
     if ! $embedded && [ "$EVENT" = merge_group ]; then  # selected: the group's copy is done with
@@ -414,12 +464,13 @@ case "$EVENT:$EVENT_ACTION" in
         echo "::notice::Couldn't delete $pr_graph; it expires in an hour."
     fi
     # tests: {runner id: [reasons]}; run_all: the build files that changed (empty = no)
-    all=false; why=""
+    all=false; why=""; why_kind=""   # why_kind: the reason's category, for telemetry
     # A file that needs the whole suite may concern one job only (its lockfile): for the others,
     # the files and the rest of the selection, which they run instead (or all, when that is big)
     scoped="$RUNNER_TEMP/auryn-scoped-tests.txt"; : > "$scoped"; scoped_all=false
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then
       all=true; why="$(why_all "$sel")"
+      if jq -e '.run_all_reason' <<<"$sel" >/dev/null; then why_kind=shared_code; else why_kind=build_file; fi
       # only files the change touches: anything else (coverage it can't use) concerns every job
       if jq -r '.run_all[]' <<<"$sel" | grep -vxFf <(git diff --name-only --no-renames "$base" "$head") >/dev/null; then
         scoped_all=true
@@ -429,11 +480,11 @@ case "$EVENT:$EVENT_ACTION" in
         if big "$sel" || [ "$(wc -c < "$scoped")" -gt 900000 ]; then scoped_all=true; : > "$scoped"; fi
       fi
     elif big "$sel"; then  # little left to save: the project's own command is simpler, often faster
-      all=true; why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests are affected"
+      all=true; why="$(picked "$sel") of $(jq .known_tests <<<"$sel") tests are affected"; why_kind=reach_threshold
     fi
     if $all; then : > "$list"; else jq -r '.tests | keys[]' <<<"$sel" > "$list"; fi
     if [ "$(wc -c < "$list")" -gt 900000 ]; then  # a job's outputs hold 1 MB in all
-      all=true; why="the list of tests is too long to pass on"; : > "$list"
+      all=true; why="the list of tests is too long to pass on"; why_kind=list_too_long; : > "$list"
     fi
     out run-all "$all"
     out tests "$(tr '\n' ' ' < "$list" | sed 's/ $//')"
@@ -463,6 +514,10 @@ case "$EVENT:$EVENT_ACTION" in
     echo "::notice title=Auryn test impact::${line//%/%25}"
     why=$(oneline "$why")
     report
+    # telemetry: the selection event, and the selection kept for the post-merge check (an artifact)
+    telemetry_sel "$sel" --run-all "$all" \
+      ${why_kind:+--reason-kind "$why_kind"} --selection-seconds "$(since "$sel_t0")" \
+      --artifact-dir "$RUNNER_TEMP/auryn-tia-selection" --graph-commit "$base"
     if ! $all; then  # a selection: a coverage gate may read it as a drop
       gate=$(coverage_gate_note .)
       if [ -n "$gate" ]; then

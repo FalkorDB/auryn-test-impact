@@ -406,6 +406,8 @@ All inputs are optional.
 | `python` | `python3` | Python 3.12+ for Auryn itself; one is downloaded if it's older |
 | `github-token` | `github.token` | Cleans up old cache entries and posts the comment |
 | `falkordb-host`, `-port`, `-username`, `-password`, `-ssl`, `pr-graph-ttl` | | [Your own FalkorDB](docs/own-falkordb.md) instead of the cache |
+| `telemetry` | `off` | [Opt-in telemetry](docs/telemetry.md) (beta): `counts` (anonymous numbers) or `dashboard` (your repository's savings page). Public repositories only for now. Needs `id-token: write`. Off sends nothing and requests no token |
+| `telemetry-public`, `telemetry-endpoint`, `telemetry-headers` | `false`, `https://tia-telemetry.falkordb.com`, | With `dashboard`, list a public repository; or send the events to your own OpenTelemetry collector: see [Telemetry](docs/telemetry.md) |
 
 | Output | |
 |---|---|
@@ -448,6 +450,7 @@ All inputs are optional.
 - [Custom runners](docs/custom-runners.md): any test suite, in any language
 - [Coverage gates](docs/coverage-gates.md): Codecov and Coveralls on pull requests that run a selection
 - [Your own FalkorDB](docs/own-falkordb.md): keep the graph on a server, where your coding agents can query it too
+- [Telemetry](docs/telemetry.md): opt-in (off by default) savings and safety pages for your repository and org
 - [Developing the action](dev/README.md)
 
 [MIT](LICENSE)

@@ -1,0 +1,86 @@
+name: Auryn test impact, report
+description: "Opt-in telemetry (ADR 0010): after the tests, send the tests event from JUnit; on the default branch, run the post-merge safety check. Off by default; never fails the job. See docs/telemetry.md."
+inputs:
+  junit:
+    description: Glob of the JUnit XML files the test step wrote.
+    required: true
+  telemetry:
+    description: off | counts | dashboard (as the main step).
+    default: "off"
+  telemetry-public:
+    default: "false"
+  telemetry-endpoint:
+    default: "https://tia-telemetry.falkordb.com"
+  telemetry-headers:
+    default: ""
+  runner:
+    description: "Who wrote the JUnit, to match its tests to Auryn's ids: auto (detect) | pytest | go | cargo | nextest | jest | vitest | dotnet | maven | gradle. Jest needs jest-junit's addFileAttribute."
+    default: "auto"
+  workers:
+    description: Machines or processes the tests ran on side by side.
+    default: "1"
+  test-step-start:
+    description: Epoch seconds when the test step started (e.g. a step that runs `date +%s` into an output). Empty = no test-step time is sent.
+    default: ""
+  github-token:
+    description: "The post-merge check lists the merged PRs and their selection artifacts (needs 'actions: read')."
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - name: Send the tests event
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com'))
+      continue-on-error: true
+      shell: bash
+      env:
+        TELEMETRY: ${{ inputs.telemetry }}
+        TELEMETRY_PUBLIC: ${{ inputs.telemetry-public }}
+        TELEMETRY_ENDPOINT: ${{ inputs.telemetry-endpoint }}
+        TELEMETRY_HEADERS: ${{ inputs.telemetry-headers }}
+        AURYN_ACTION_VERSION: ${{ github.action_ref }}
+        JUNIT: ${{ inputs.junit }}
+        WORKERS: ${{ inputs.workers }}
+        STEP_START: ${{ inputs.test-step-start }}
+      run: |
+        start=(); [ -z "$STEP_START" ] || start=(--step-start "$STEP_START")
+        python3 "$GITHUB_ACTION_PATH/../scripts/telemetry.py" tests --junit "$JUNIT" \
+          --workers "$WORKERS" ${start[@]+"${start[@]}"} \
+          || echo "::warning title=Auryn telemetry::the tests event was skipped; CI is unaffected."
+    # The post-merge check keeps its state (last checked commit, candidates waiting for the next full
+    # run) in a cache entry of its own: the graph's entry is saved before this step runs.
+    - name: Restore the check's state
+      id: state
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event_name != 'pull_request'
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ runner.temp }}/auryn-tia-check
+        key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: auryn-tia-check-
+    - name: Post-merge safety check
+      if: steps.state.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        TELEMETRY: ${{ inputs.telemetry }}
+        TELEMETRY_PUBLIC: ${{ inputs.telemetry-public }}
+        TELEMETRY_ENDPOINT: ${{ inputs.telemetry-endpoint }}
+        TELEMETRY_HEADERS: ${{ inputs.telemetry-headers }}
+        AURYN_ACTION_VERSION: ${{ github.action_ref }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        JUNIT: ${{ inputs.junit }}
+        RUNNER: ${{ inputs.runner }}
+      run: |
+        mkdir -p "$RUNNER_TEMP/auryn-tia-check"
+        known=$(cat "$RUNNER_TEMP/auryn-telemetry-known" 2>/dev/null || echo 0)
+        python3 "$GITHUB_ACTION_PATH/../scripts/telemetry.py" check --junit "$JUNIT" \
+          --known-tests "$known" --runner "$RUNNER" \
+          --state "$RUNNER_TEMP/auryn-tia-check/state.json" \
+          || echo "::warning title=Auryn telemetry::the post-merge check was skipped; CI is unaffected."
+    - name: Save the check's state
+      if: steps.state.outcome == 'success'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+      with:
+        path: ${{ runner.temp }}/auryn-tia-check
+        key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}

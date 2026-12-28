@@ -56,6 +56,11 @@ compare API answers in a depth-1 checkout; unknown or failing, the wider choice)
 shard makes from the same graph and diff (`decide()`), the plan each writes, and the merge job's
 refusals (a shard missing or not listed, shards that disagree, another commit, a graph that moved).
 
+`dev/telemetry-test.sh` checks the opt-in telemetry (`scripts/telemetry.py`, run.sh's `telemetry()`,
+`report/action.yml`) against a local fake OIDC issuer and collector: off starts no process, writes no
+file and makes no request; on, a collector that is down, slow or refusing, a missing token, bad
+arguments or a hanging GitHub API end in a warning and exit 0, in bounded time.
+
 `dev/tidy-test.sh` checks which graph cache entries `scripts/tidy.sh` deletes, against a stubbed
 cache API: only the ones saved before the run's own, so two overlapping runs never leave none.
 
