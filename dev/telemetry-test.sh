@@ -121,6 +121,9 @@ hasnt "  ... no warning" "$out" "::warning"
 out=$(emit --level counts tests --no-such-flag)
 has "bad arguments: a warning" "$out" "::warning title=Auryn telemetry::bad arguments"
 has "  ... exit 0" "$out" "exit=0"
+out=$(TELEMETRY=counts emit --level)
+has "a --level with no value: a warning" "$out" "bad arguments"
+has "  ... exit 0" "$out" "exit=0"
 out=$(emit --level loud selection)
 has "an unknown level: a warning, exit 0" "$out" "bad arguments"
 # the wall-clock limit: the check's GitHub API never answers

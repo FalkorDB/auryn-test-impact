@@ -632,8 +632,12 @@ class _NoAuthRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+MAX_ARTIFACT_BYTES = 32 << 20   # a selection artifact is a few KB to a few MB: refuse anything bigger
+
+
 def fetch_selection(pr: dict, token: str, repo: str) -> dict | None:
-    """The artifact auryn-tia-selection-<pr> of the run of the PR's merged head (or its queue run)."""
+    """The artifact auryn-tia-selection-<pr> of the run of the PR's merged head (or its queue run).
+    A pull request's run wrote it, so its size is bounded before and after download and unzip."""
     import io
     import zipfile
     arts = gh_api(f"/repos/{repo}/actions/artifacts?name=auryn-tia-selection-{pr['pr']}&per_page=30",
@@ -643,10 +647,21 @@ def fetch_selection(pr: dict, token: str, repo: str) -> dict | None:
             continue
         if (a.get("workflow_run") or {}).get("head_sha") not in (pr["head_sha"], pr.get("merge_sha")):
             continue
+        if (a.get("size_in_bytes") or 0) > MAX_ARTIFACT_BYTES:
+            log(f"PR {pr['pr']}: its selection artifact is too large: unchecked")
+            return None
         req = urllib.request.Request(a["archive_download_url"], headers={"Authorization": f"Bearer {token}"})
         with urllib.request.build_opener(_NoAuthRedirect).open(req, timeout=20) as r:
-            z = zipfile.ZipFile(io.BytesIO(r.read()))
-        return json.loads(z.read("selection.json"))
+            raw = r.read(MAX_ARTIFACT_BYTES + 1)
+        if len(raw) > MAX_ARTIFACT_BYTES:
+            return None
+        z = zipfile.ZipFile(io.BytesIO(raw))
+        if z.getinfo("selection.json").file_size > MAX_ARTIFACT_BYTES:
+            log(f"PR {pr['pr']}: its selection unzips too large: unchecked")
+            return None
+        with z.open("selection.json") as f:
+            data = f.read(MAX_ARTIFACT_BYTES + 1)   # the header's size can lie: bound the read too
+        return json.loads(data) if len(data) <= MAX_ARTIFACT_BYTES else None
     return None
 
 
@@ -850,14 +865,15 @@ def _time_box(seconds: float):
 
 
 def main(argv=None) -> int:
-    pre = argparse.ArgumentParser(add_help=False)
-    pre.add_argument("--level", default=os.environ.get("TELEMETRY", "off"))
-    if pre.parse_known_args(argv)[0].level in ("off", "false", ""):
-        return 0                         # off: nothing at all, not even the arguments are read
+    off = ("off", "false", "")
     try:
+        pre = argparse.ArgumentParser(add_help=False)
+        pre.add_argument("--level", default=os.environ.get("TELEMETRY", "off"))
+        if pre.parse_known_args(argv)[0].level in off:
+            return 0                     # off: nothing at all, not even the arguments are read
         a = parser().parse_args(argv)
     except SystemExit as e:  # a bad argument is a warning too, never a failed step
-        if e.code:
+        if e.code:                       # (a malformed --level too: it isn't off)
             warn("bad arguments: nothing sent")
         return 0
     try:

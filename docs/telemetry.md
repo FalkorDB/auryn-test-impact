@@ -60,6 +60,13 @@ artifact (`auryn-tia-selection-<pr>`, 30 days) for that check.
 the tests ran on side by side), `test-step-start` (epoch seconds when the test step started; empty
 = the job's start) and `github-token`.
 
+**`id-token: write` reaches every step of the job**, the tests included, and a pull request can
+change its tests. GitHub gives a fork's pull request no token, so this concerns branches of your own
+repository and merge queue runs. A token proves only which repository, workflow, branch and event a
+job is: it opens nothing unless something trusts it. If a cloud role (AWS, Azure, GCP) or another
+service trusts this repository's tokens, pin its trust policy to the default branch, a workflow
+(`job_workflow_ref`) or an environment, so a pull request's job can't assume it; or leave telemetry off.
+
 ## It never fails or slows a job
 
 - One attempt to send, 2 seconds in all including the token request, no retries; each command stops
