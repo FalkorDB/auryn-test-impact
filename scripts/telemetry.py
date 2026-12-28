@@ -587,7 +587,7 @@ def find_misses(result: dict, selections: dict, prs: list[int], state: dict, run
     per_test: dict[str, list[int]] = {}   # test id -> the PRs that skipped it
     for pr in prs:
         art = selections.get(pr)
-        if not art or (not art.get("run_all") and art.get("known") is None):
+        if not art or (not art.get("run_all") and not art.get("known")):
             unchecked.append(pr)        # no selection kept, or not the tests it knew: never safe
             continue
         checked.append(pr)
@@ -771,8 +771,12 @@ def _read(r, deadline: float, limit: int = 1 << 20) -> bytes:
     """The whole body by `deadline` (a socket timeout bounds each wait, not a trickle)."""
     out = b""
     while True:
-        if time.monotonic() > deadline:
+        left = deadline - time.monotonic()
+        if left <= 0:
             raise TimeoutError("out of time reading the answer")
+        sock = getattr(getattr(getattr(r, "fp", None), "raw", None), "_sock", None)
+        if sock is not None:       # each blocking read waits at most for the time left
+            sock.settimeout(max(0.05, left))
         chunk = r.read1(16384) if hasattr(r, "read1") else r.read(16384)
         if not chunk:
             return out
@@ -924,14 +928,14 @@ def main(argv=None) -> int:
         if pre.parse_known_args(argv)[0].level in off:
             return 0                     # off: nothing at all, not even the arguments are read
         a = parser().parse_args(argv)
-        if public_only_skip(a.endpoint):
-            return 0
     except SystemExit as e:  # a bad argument is a warning too, never a failed step
         if e.code:                       # (a malformed --level too: it isn't off)
             warn("bad arguments: nothing sent")
         return 0
     try:
         _time_box(a.time_limit if a.time_limit is not None else TIME_LIMITS.get(a.cmd, 15.0))
+        if public_only_skip(a.endpoint):
+            return 0
         if a.cmd == "selection":
             sel = _load_json(a.selection)
             if a.artifact_dir:
@@ -968,12 +972,8 @@ def check(a) -> dict | None:
         have = load_selections_dir(a.selections_dir)
         sels = {p["pr"]: have.get(p["pr"]) for p in prs}
     else:
-        sels = {}
-        for p in prs:
-            try:
-                sels[p["pr"]] = fetch_selection(p, token, repo)
-            except Exception:  # noqa: BLE001
-                sels[p["pr"]] = None
+        # an absent artifact is None (unchecked); an API failure raises: no check, checkpoint kept
+        sels = {p["pr"]: fetch_selection(p, token, repo) for p in prs}
     run_url = a.run_url or "{}/{}/actions/runs/{}".format(
         os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo, os.environ.get("GITHUB_RUN_ID", "0"))
     known = set(state.get("pending", {}))

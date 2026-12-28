@@ -38,7 +38,7 @@ if [ "$tlevel" != off ] && [ "$(sed -E 's#^(https?://[^/]+).*#\1#' <<<"${TELEMET
     tlevel=off
     if [ ! -e "$RUNNER_TEMP/auryn-telemetry-public-only" ]; then
       echo "::notice title=Auryn telemetry::telemetry accepts public repositories only for now; skipped"
-      : > "$RUNNER_TEMP/auryn-telemetry-public-only"
+      : > "$RUNNER_TEMP/auryn-telemetry-public-only" 2>/dev/null || true
     fi
   fi
 fi
