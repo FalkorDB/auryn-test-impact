@@ -244,7 +244,8 @@ coverage_holds() {
   [ "${FULL_RECORDING:-any}" = code ] || return 1
   jq -e '(.run_all_code | length) == 0 and (.run_all_rest | type) == "object"' <<<"$1" >/dev/null 2>&1 || return 1
   not_code=$(why_all "$1")
-  sel=$(jq -c '.selected_tests = .run_all_rest.selected_tests | .time = .run_all_rest.time | .run_all = []
+  sel=$(jq -c '.selected_tests = .run_all_rest.selected_tests | .known_tests = (.run_all_rest.known_tests // .known_tests)
+               | .time = .run_all_rest.time | .run_all = []
                | .run_all_reason = null' <<<"$1")
 }
 

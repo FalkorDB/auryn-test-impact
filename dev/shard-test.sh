@@ -65,7 +65,7 @@ SEL='{"tests": {}, "run_all": ["uv.lock"], "known_tests": 40}'
 FULL_RECORDING=code decide g prev0; check "an Auryn without run_all_code: full" test "$why" = "uv.lock changed"
 SEL='{"tests": {}, "run_all": ["uv.lock"], "run_all_code": [], "known_tests": 40}'
 FULL_RECORDING=code decide g prev0; check "an Auryn without run_all_rest (its selection incomplete): full" test "$why" = "uv.lock changed"
-SEL='{"tests": {"a": [], "b": []}, "run_all": ["uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 2, "time": null}, "known_tests": 2, "selected_tests": 2}'
+SEL='{"tests": {"a": [], "b": []}, "run_all": ["uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 2, "known_tests": 2, "time": null}, "known_tests": 1, "selected_tests": 1}'
 FULL_RECORDING=code decide g prev0; check "no code, but the rest is big: full" test "$why" = "2 of 2 tests changed"
 SEL='{"tests": {"a": []}, "run_all": ["uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 1, "time": null}, "known_tests": 40, "selected_tests": 40}'
 FULL_RECORDING=code decide g prev0; check "no code: the rest's size, not selected_tests (every test)" test -z "$why"
