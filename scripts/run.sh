@@ -178,11 +178,15 @@ fetch_covered() {
 # Unknown, unfetchable or a failed API call: the wider choice, never the narrow one. Any other
 # commit checked out (not the merge of $PR_HEAD_SHA): the event's base. (Auryn 1.4.0+ diffs from
 # the coverage's commit itself when it knows it; this also covers a graph without one, and the
-# files the action reads from the diff.)
+# files the action reads from the diff.) With Auryn's --own-changes ($own_changes: 1.15.0+): always
+# merged_onto. Auryn then counts the pull request's own changes, and of the tests the default
+# branch's changes since the recording select, runs those that can reach them: a lockfile or a
+# workflow another pull request changed no longer runs the whole suite here.
 pr_base() {
   local onto graph=$1 status
   is_pr_merge || { echo "$BASE_SHA"; return 0; }
   onto=$(merged_onto)
+  if [ "${own_changes:-false}" = true ]; then echo "$onto"; return 0; fi
   if [ -z "$graph" ] || ! fetch "$graph"; then
     [ "$onto" = "$BASE_SHA" ] || echo "The graph's commit is unknown or can't be fetched: comparing with the event's base, $BASE_SHA." >&2
     echo "$BASE_SHA"; return 0
@@ -449,6 +453,8 @@ case "$EVENT:$EVENT_ACTION" in
         [ "$pr_graph" = "$main_graph" ] || [ "$graph_at" = "$(synced "$main_graph")" ] || graph_at=""
       fi
     fi
+    # Auryn 1.15.0+: the change is the pull request's own, however far behind the graph is (pr_base)
+    own_changes=false; case "$(auryn tests-for --help 2>/dev/null || true)" in *--own-changes*) own_changes=true ;; esac
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
       "the graph's commit is gone"
@@ -478,7 +484,8 @@ case "$EVENT:$EVENT_ACTION" in
     plugin=(); case "$(auryn tests-for --help 2>/dev/null || true)" in
       *--pytest-plugin*) plugin=(--pytest-plugin "$plugin_dir") ;; esac
     sel_t0=$(now)
-    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"})
+    own=(); ! $own_changes || own=(--own-changes)
+    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"} ${own[@]+"${own[@]}"})
     echo "$sel"
     if ! $embedded && [ "$EVENT" = merge_group ]; then  # selected: the group's copy is done with
       auryn graph delete "$pr_graph" --missing-ok ||
