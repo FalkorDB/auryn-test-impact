@@ -44,7 +44,7 @@ from datetime import datetime, timezone
 SCHEMA = 1
 BUDGET_S = 2.0
 DEFAULT_ENDPOINT = "https://tia-telemetry.falkordb.com"   # placeholder until the collector is up
-EMITTER_VERSION = "0.2.0"
+EMITTER_VERSION = "0.2.1"
 
 # ---- author type (ADR 0010, section 8). Versioned: a change here is a new marker-list version.
 MARKERS_VERSION = 1
@@ -182,13 +182,10 @@ def selection_event(sel: dict | None, args) -> dict:
     """The selection event from `auryn tests-for --json` output and what run.sh decided."""
     sel = sel or {}
     e = common("auryn.tia.selection", args)
-    known = sel.get("known_tests")
     tests = sel.get("tests") or {}
-    picked = sel.get("selected_tests")
-    if picked is None:
-        picked = len(tests)
     run_all = bool(args.run_all) if args.run_all is not None else bool(sel.get("run_all"))
     t = sel.get("time") or {}
+    known, picked, scope = scoped_counts(sel, t)
     durations = sel.get("durations") or {}
     est_full = t.get("all_s")
     est_sel = t.get("selected_s")
@@ -198,7 +195,8 @@ def selection_event(sel: dict | None, args) -> dict:
     if run_all and reason not in RUN_ALL_REASONS:
         reason = classify_reason(sel)
     e.update({
-        "tests_known": known, "tests_selected": known if (run_all and known) else picked,
+        "tests_scope": scope,
+        "tests_known": known, "tests_selected": known if run_all else picked,
         "run_all": run_all, "run_all_reason": reason,
         "est_full_s": est_full, "est_selected_s": est_full if run_all else est_sel,
         "selection_s": args.selection_seconds, "recording_s": args.recording_seconds,
@@ -213,6 +211,26 @@ def selection_event(sel: dict | None, args) -> dict:
         e["pr_number"] = int(pr)
         e["author_type"] = args.author_type or author_type(ev, os.environ.get("PR_HEAD_SHA"))
     return e
+
+
+def scoped_counts(sel: dict, t: dict) -> tuple[int | None, int | None, str | None]:
+    """(tests known, tests selected, scope) for the tests the selection's savings are measured on.
+
+    Auryn's known_tests counts every test the graph knows, those no runner of this action records
+    as well (a suite the `runners` input leaves out, a test found by its name only): the workflow
+    never runs them from this selection, and counting them would inflate the tests skipped. The
+    tests the recording timed (Auryn 1.9.3+: time.timed_tests, time.selected_timed) are the ones the
+    action's runners ran, the same tests est_full_s / est_selected_s sum: scope "recorded". Without
+    them the scope is unknown: scope "unscoped", no total (so no skipped count), the raw selection."""
+    picked = sel.get("selected_tests")
+    if picked is None and sel:
+        picked = len(sel.get("tests") or {})
+    timed, chosen = t.get("timed_tests"), t.get("selected_timed")
+    if isinstance(timed, int) and isinstance(chosen, int) and timed > 0:
+        return timed, chosen, "recorded"
+    if not sel:
+        return None, None, None
+    return None, picked, "unscoped"
 
 
 def classify_reason(sel: dict) -> str | None:
