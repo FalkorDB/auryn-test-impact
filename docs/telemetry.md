@@ -14,7 +14,7 @@ skipped") and sends nothing: no token request, no network. Your own collector
 |---|---|---|
 | `off` (default) | nothing | |
 | `counts` | anonymous numbers: tests known, selected and run, estimated and measured seconds, why a run took the whole suite | one "unlisted repositories" line on the public page |
-| `dashboard` | the same, plus the pull request number, the author type (`agent`, `person` or `bot`) and, for a miss, the missed test ids | with `telemetry-public: true`, your repository's public page, counted in the public totals (org pages, for members, come with private repositories) |
+| `dashboard` | the same, plus the pull request number, the author type (`agent`, `person` or `bot`) and, for a miss, the missed test ids (without parameter labels) | with `telemetry-public: true`, your repository's public page, counted in the public totals (org pages, for members, come with private repositories) |
 
 **Never sent, at any level:** source code, file paths, function names, branch names, commit
 messages, people's names, logins or emails. The payload is printed in the job log (a group named

@@ -20,7 +20,8 @@ Rules it keeps, whatever happens:
   - the payload is printed to the job log before it is sent;
   - the exit code is always 0: telemetry never fails or changes a CI run. A failure is a warning.
 Never sent: source, file paths, function names, branch names, commit messages, people's names,
-logins or emails. Test ids leave only inside a miss record, and only at `dashboard`.
+logins or emails. Test ids leave only inside a miss record, only at `dashboard`, and without their
+parameter labels.
 """
 from __future__ import annotations
 
@@ -627,8 +628,11 @@ def find_misses(result: dict, selections: dict, prs: list[int], state: dict, run
     for pr, url, t, status in records:
         m = merged.setdefault((pr, url, status), {"pr": pr, "run_url": url, "missed": 0, "test_ids": [],
                                                   "status": status})
-        m["test_ids"].append(t)
         m["missed"] += 1
+        # the test, without its parameter label: a label can hold any value (an email, a snippet)
+        label = t.split("[", 1)[0]
+        if label not in m["test_ids"]:
+            m["test_ids"].append(label)
     return {"prs_checked": len(checked), "prs_unchecked": len(unchecked), "misses": new,
             "misses_confirmed": confirmed, "misses_flaky": flaky, "checked_prs": checked,
             "unchecked_prs": unchecked, "miss_records": list(merged.values())}
