@@ -265,6 +265,6 @@ gate="inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard'"
 check "action.yml: no step gated on != 'off'" "$(grep -c "telemetry != 'off'" "$here/../action.yml" "$here/../report/action.yml" | awk -F: '{s+=$2} END {print s}')" 0
 check "action.yml: the selection upload is gated" "$(grep -cF "$gate" "$here/../action.yml")" 1
 check "report/action.yml: the tests event and the check's state are gated" "$(grep -cF "$gate" "$here/../report/action.yml")" 2
-check "report/action.yml: the job times only at dashboard" "$(grep -cF "if: inputs.telemetry == 'dashboard' && inputs.job-times == 'true'" "$here/../report/action.yml")" 1
+check "report/action.yml: the job times only at dashboard" "$(grep -cF "if: inputs.telemetry == 'dashboard' && inputs.test-jobs != ''" "$here/../report/action.yml")" 1
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

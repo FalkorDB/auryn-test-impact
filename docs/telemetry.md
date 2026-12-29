@@ -72,7 +72,7 @@ artifact (`auryn-tia-selection-<pr>`, 30 days) for that check.
 `telemetry-headers` (as the main step), `runner` (who wrote the JUnit: `auto`, `pytest`, `go`,
 `cargo`, `nextest`, `jest`, `vitest`, `dotnet`, `maven`, `gradle`), `workers` (machines or processes
 the tests ran on side by side), `test-step-start` (epoch seconds when the test step started; empty:
-no test-step time is sent), `test-jobs` and `job-times` (below) and `github-token`.
+no test-step time is sent), `test-jobs` (below) and `github-token`.
 
 ### Job times: the time saved, measured
 
@@ -92,19 +92,20 @@ test, minus this run's. Run it in a job that needs every test job, so their time
       - uses: FalkorDB/auryn-test-impact/report@v1
         with:
           telemetry: dashboard
-          test-jobs: '^(select-tests|run-tests)'   # the test jobs' families, not what follows (empty: every job but this one)
+          test-jobs: '^(select-tests|run-tests)'   # the test jobs' families, not what follows
 ```
 
 It lists the run attempt's jobs from GitHub's API (`actions: read`, the default for most workflows'
 token) and sends, per test job: its family (the part of its name your `test-jobs` pattern matched,
-up to the first space: `run-tests`; none without a pattern; never the rest of the name, such as a
+up to the first space or bracket: `run-tests`; never the rest of the name, such as a
 test file or matrix values), how it splits the tests (one job per test file, shards, or a
 single job), its architecture, conclusion, start and end times, and runner labels. A job still
 running is marked as such; the reporting job sends its time so far. Without the permission, or if
 the API fails, no job times are sent and the run is unaffected: the dashboard estimates that run's
 saving from its tests' recorded times, scaled by what full runs measured, or shows it as unknown.
 Run it on pushes to the default branch too: those runs run every test, so they keep the baseline
-current. `job-times: false` sends none.
+current. Without `test-jobs` (the default) no job times are sent, so a `report` step in a test job
+sends none.
 
 **`id-token: write` reaches every step of the job**, the tests included, and a pull request can
 change its tests. GitHub gives a fork's pull request no token, so this concerns branches of your own

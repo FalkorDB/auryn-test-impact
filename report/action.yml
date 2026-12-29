@@ -23,11 +23,8 @@ inputs:
     description: Epoch seconds when the test step started (e.g. a step that runs `date +%s` into an output). Empty = no test-step time is sent.
     default: ""
   test-jobs:
-    description: "With telemetry: dashboard, from a job that runs after the test jobs: a regular expression of the names of the jobs that run the tests, matching their family and not what follows it ('^run-tests', not '^run-tests.*'). The run's job times (GitHub's API) are sent for those jobs, so the dashboard measures the time saved. Empty: every job of the run but this one. Needs 'actions: read'. Set job-times: false to send none."
+    description: "With telemetry: dashboard, from a job that runs after the test jobs: a regular expression of the names of the jobs that run the tests, matching their family and not what follows it ('^run-tests', not '^run-tests.*'). The run's job times (GitHub's API) are sent for those jobs, so the dashboard measures the time saved. Empty (the default): no job times are sent. Needs 'actions: read'."
     default: ""
-  job-times:
-    description: "true: send the run's job times (dashboard only). false: don't."
-    default: "true"
   github-token:
     description: "The post-merge check lists the merged PRs and their selection artifacts, and the job times list this run's jobs (both need 'actions: read')."
     default: ${{ github.token }}
@@ -94,7 +91,7 @@ runs:
     # test jobs' times go to the collector, which measures the time saved from them. Run it from a job
     # that needs every test job. No 'actions: read', or the API fails: nothing sent, the run unaffected.
     - name: Send the job times
-      if: inputs.telemetry == 'dashboard' && inputs.job-times == 'true' && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com'))
+      if: inputs.telemetry == 'dashboard' && inputs.test-jobs != '' && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com'))
       continue-on-error: true
       shell: bash
       env:
