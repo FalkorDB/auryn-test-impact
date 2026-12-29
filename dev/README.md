@@ -76,4 +76,6 @@ cache API: only the ones saved before the run's own, so two overlapping runs nev
 ## Limits of act
 
 act's runner image is a smaller Ubuntu than GitHub's, and the event payload is the hand-written
-`dev/work/<project>.event.json`. Before tagging a release, run it once for real on GitHub in a sandbox repo.
+`dev/work/<project>.event.json`. Before tagging a release, run it once for real on GitHub in a sandbox repo:
+`dev/e2e/` ([README](e2e/README.md)) drives a scratch repository through the GitHub situations act
+can't stage (concurrency, cancellations, re-runs, merges, the Actions cache) and checks the outcomes.

@@ -1,0 +1,22 @@
+# Scratch only: plant a graph cache entry, to test restore of a corrupt or foreign graph.
+name: inject
+on:
+  workflow_dispatch:
+    inputs:
+      key:
+        description: cache key to save under
+        required: true
+      content:
+        description: "junk | empty"
+        default: junk
+jobs:
+  plant:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/auryn-graph"
+          if [ "${{ inputs.content }}" = junk ]; then head -c 4096 /dev/urandom > "$RUNNER_TEMP/auryn-graph/store.db"; else : > "$RUNNER_TEMP/auryn-graph/store.db"; fi
+      - uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/auryn-graph
+          key: ${{ inputs.key }}

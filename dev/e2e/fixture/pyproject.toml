@@ -1,0 +1,9 @@
+[project]
+name = "calc"
+version = "0.1.0"
+
+[tool.setuptools]
+packages = ["calc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
