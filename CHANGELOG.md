@@ -18,8 +18,7 @@ This file lists what is merged and not yet released.
   deleted the newer one. A push run whose commit is an ancestor of the graph's now records nothing
   (its tests still run), and the cleanup deletes only entries whose commit is this run's or an
   ancestor of it (GitHub's compare API; unknown: kept).
-- Docs: a workflow-only push records nothing (the README said every test), and what that leaves
-  out on a pull request; a base branch changed after the run (the `edited` type); the telemetry
+- Docs: a change to a CI workflow file runs the whole suite (Auryn 1.15.4+); a base branch changed after the run (the `edited` type); the telemetry
   snippet checks out with `fetch-depth: 0`, which the post-merge check needs.
 
 ## v1.16.2

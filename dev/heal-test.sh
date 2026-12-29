@@ -87,4 +87,51 @@ check "the push path guards an unloadable graph with the tip" "$guard" found
 API=fail; unloadable=true
 git checkout -q --detach "$old"; check "an unloadable graph, HEAD isn't the tip: records nothing" "$(at_tip && echo records || echo skip)" skip
 git checkout -q --detach "$new"; check "an unloadable graph, HEAD is the tip: records" "$(at_tip && echo records || echo skip)" records
+# -- end to end: run.sh itself, with a fake auryn and FalkorDB ----------------------------------
+# (catches what the functions alone can't: a push or pull request run that dies on its way)
+e2e=$work/e2e; mkdir -p "$e2e/bin" "$e2e/tmp/auryn-venv/bin"
+printf '#!/bin/sh\ncat >/dev/null\n' > "$e2e/tmp/auryn-venv/bin/python"   # keep()'s SAVE
+cat > "$e2e/bin/auryn" <<'STUB'
+#!/usr/bin/env bash
+# store.db: "junk" (can't be loaded) or "at <commit>" (a graph synced to it)
+db="$AURYN_HOME/store.db"
+case "$1" in
+  list) [ -f "$db" ] && grep -q junk "$db" && exit 1; exit 0 ;;
+  graph) [ "$2" = info ] && [ -f "$db" ] && grep -q '^at ' "$db" || exit 1
+         printf '{"projects": [{"name": "repo", "commit": "%s"}]}\n' "$(cut -d' ' -f2 "$db")" ;;
+  ingest) echo "at $(git rev-parse HEAD)" > "$db" ;;
+  coverage) echo "fake auryn: recorded" ;;
+esac
+exit 0
+STUB
+chmod +x "$e2e/bin/auryn" "$e2e/tmp/auryn-venv/bin/python"
+run_e2e() {  # $1 = event, $2 = the restored store.db's content; prints the outputs and the summary
+  rm -rf "$e2e/tmp/auryn-home" "$e2e/graph"; mkdir -p "$e2e/graph"; : > "$e2e/out"; : > "$e2e/sum"
+  echo "$2" > "$e2e/graph/store.db"
+  (cd "$work/e2e-repo" && PATH="$e2e/bin:$PATH" RUNNER_TEMP="$e2e/tmp" GRAPH_DIR="$e2e/graph" \
+    GITHUB_OUTPUT="$e2e/out" GITHUB_STEP_SUMMARY="$e2e/sum" FDB_HOST= GRAPH=o/repo EVENT=$1 EVENT_ACTION= \
+    GITHUB_REF=refs/heads/main DEFAULT_BRANCH=main GITHUB_REPOSITORY=o/repo GITHUB_SHA=$(git rev-parse HEAD) \
+    TOKEN=x GITHUB_API_URL=http://127.0.0.1:9 RUN_ALL_ABOVE=90 PR=7 TTL=7d RUNNERS= JOBS= COMMENT=false \
+    BASE_SHA= PR_HEAD_SHA= GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 GITHUB_SERVER_URL=https://github.com \
+    "$here/../scripts/run.sh" >"$e2e/log" 2>&1); echo "exit $?"
+  cat "$e2e/out" "$e2e/sum"
+}
+git init -q -b main "$work/e2e-repo"; cd "$work/e2e-repo" || exit 1
+e_old=$(commit one); e_new=$(commit two)
+git init -q --bare "$work/e2e-origin.git"; git push -q "$work/e2e-origin.git" main; git remote add origin "$work/e2e-origin.git"
+got=$(run_e2e push junk)
+check "e2e push, a graph that can't be loaded: the run succeeds" "$(head -1 <<<"$got")" "exit 0"
+check "  ... records every test, saying why" "$(grep -c "Recorded the coverage of every test: the cached graph couldn't be loaded" <<<"$got")" 1
+check "  ... and saves the new graph" "$(grep -c '^save=true' <<<"$got")" 1
+got=$(run_e2e pull_request junk)
+check "e2e pull request, a graph that can't be loaded: the whole suite" "$(grep -c '^run-all=true' <<<"$got")" 1
+check "  ... saying why" "$(grep -c "whole suite: the cached graph couldn't be loaded" <<<"$got")" 1
+git checkout -q --detach "$e_old"
+got=$(run_e2e push "at $e_new")
+check "e2e re-run of an older push: the run succeeds" "$(head -1 <<<"$got")" "exit 0"
+check "  ... saves nothing" "$(grep -c '^save=' <<<"$got")" 0
+check "  ... and runs every test" "$(grep -c '^run-all=true' <<<"$got")" 1
+git checkout -q main
+got=$(run_e2e push "at $e_old")
+check "e2e push after the graph's commit: records and saves" "$(grep -c '^save=true' <<<"$got")" 1
 exit $fails

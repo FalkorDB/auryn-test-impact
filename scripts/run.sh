@@ -321,7 +321,7 @@ at_tip() {  # HEAD is the default branch's tip now
 # Sets why (non-empty: record every test), and otherwise sel, the tests in $list and since. Shard
 # jobs decide here too, each from the same graph and diff: the same decision (shard.sh checks it).
 # full-recording: code (Auryn 1.15.0+, which reports run_all_code and run_all_rest): a push whose
-# files needing the whole suite are none of them code (a lockfile, a manifest) keeps the
+# files needing the whole suite are none of them code (a lockfile, a workflow, a manifest) keeps the
 # coverage of the tests the rest of it doesn't select. Those files change how the suite runs, not
 # which functions a test runs; the scheduled run records every test. Sets not_code to them, and sel
 # to the rest of the selection: its own count and time (run_all_rest), not the whole suite's.
@@ -457,7 +457,8 @@ case "$EVENT:$EVENT_ACTION" in
     # (a graph that couldn't be loaded: its commit is unknown, and only the tip may replace it -- an
     # older push re-run, whose Auryn can't read the newer graph, would otherwise save an older one)
     if { $unloadable && ! at_tip; } || behind_graph "$graph_at"; then
-      echo "::notice title=Auryn test impact::$GITHUB_SHA may be older than the commit $DEFAULT_BRANCH's graph is at (${graph_at:-unknown: it couldn't be loaded}): a re-run of an older push? Its coverage isn't recorded, so the graph doesn't move back; run every test as usual."
+      at_was=${graph_at:-unknown, as the graph could not be loaded}   # (no quote inside ${...:-}: bash reads one as a quote)
+      echo "::notice title=Auryn test impact::$GITHUB_SHA may be older than the commit $DEFAULT_BRANCH's graph is at ($at_was): a re-run of an older push? Its coverage isn't recorded, so the graph doesn't move back; run every test as usual."
       printf '### Auryn test impact\nNothing recorded: %s may be older than the commit the graph is at (%s), which keeps its coverage.\n' "$GITHUB_SHA" "${graph_at:-unknown}" >> "$GITHUB_STEP_SUMMARY"
       out run-all true
       exit 0
