@@ -413,6 +413,8 @@ All inputs are optional.
 | `telemetry` | `off` | [Opt-in telemetry](docs/telemetry.md) (beta): `counts` (anonymous numbers) or `dashboard` (your repository's savings page). Public repositories only for now. Needs `id-token: write`. Off sends nothing and requests no token |
 | `telemetry-public`, `telemetry-endpoint`, `telemetry-headers` | `false`, `https://tia-telemetry.falkordb.com`, | With `dashboard`, list a public repository; or send the events to your own OpenTelemetry collector: see [Telemetry](docs/telemetry.md) |
 
+With `dashboard`, the `report` step can also send the run's job times from a job after the test jobs (`actions: read`), so the dashboard measures the time saved: see [Job times](docs/telemetry.md#job-times-the-time-saved-measured).
+
 | Output | |
 |---|---|
 | `run-all` | `true` when the change needs the whole suite |

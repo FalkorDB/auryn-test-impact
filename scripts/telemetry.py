@@ -4,11 +4,14 @@
 One file in two places: emitter/auryn_tia_telemetry.py in the collector's repository (the source)
 and scripts/telemetry.py in the auryn-test-impact action (a copy, unchanged).
 
-Three events, one per step, each sent as one OTLP/HTTP log record (JSON):
+Four events, one per step, each sent as one OTLP/HTTP log record (JSON):
 
   selection   after the action selects:  python3 auryn_tia_telemetry.py selection --selection sel.json ...
   tests       the report step (JUnit):   python3 auryn_tia_telemetry.py tests --junit 'reports/*.xml' ...
   check       post-merge safety check:   python3 auryn_tia_telemetry.py check --junit ... --state ...
+  jobs        the report step, after the test jobs (schema 2, dashboard only): the run's test jobs
+              and their times from GitHub's API (the job needs `actions: read`):
+                                         python3 auryn_tia_telemetry.py jobs --test-jobs '^run-tests'
 
 Rules it keeps, whatever happens:
   - nothing is sent unless --level is counts or dashboard;
@@ -41,10 +44,12 @@ import uuid
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-SCHEMA = 1
+SCHEMA = 2   # 2: the jobs event
 BUDGET_S = 2.0
+JOBS_BUDGET_S = 10.0   # listing the run's jobs from GitHub's API (several pages for a large run)
+MAX_JOBS = 3000
 DEFAULT_ENDPOINT = "https://tia-telemetry.falkordb.com"   # placeholder until the collector is up
-EMITTER_VERSION = "0.2.1"
+EMITTER_VERSION = "0.3.0"
 
 # ---- author type (ADR 0010, section 8). Versioned: a change here is a new marker-list version.
 MARKERS_VERSION = 1
@@ -57,7 +62,7 @@ AGENT_BRANCHES = ("copilot/", "codex/", "claude/", "cursor/", "devin/", "jules/"
 BOT_LOGINS = {"dependabot[bot]", "renovate[bot]", "pre-commit-ci[bot]", "github-actions[bot]"}
 
 RUN_ALL_REASONS = ("build_file", "shared_code", "reach_threshold", "no_recording", "list_too_long",
-                   "full_recording")
+                   "full_recording", "workflow_rule")
 
 
 def log(msg: str):
@@ -586,6 +591,70 @@ def tests_event(cases: list[dict], args) -> dict:
     return e
 
 
+# ---------------------------------------------------------------------------- the run's jobs
+
+ARCH = re.compile(r"\b(amd64|arm64|x86_64|aarch64)\b")
+
+
+def job_shape(name: str) -> dict:
+    """What the collector needs of a job's name, and no more: its family (its own name, after any
+    reusable-workflow prefix, up to the first space: `run-tests`), how it splits the tests (`file`: one
+    job per test file; `shard`: "shard 2/4" or a matrix index "(2)"; else `single`), and its architecture.
+    Never the rest of the name (a test file, matrix values)."""
+    own = name.split(" / ")[-1]
+    kind = ("file" if re.search(r"\btests?/\S", name)
+            else "shard" if re.search(r"\bshard \d+/\d+", name) or re.search(r" \(\d+\)$", name) else "single")
+    arch = ARCH.findall(name)
+    return {"family": own.split(" ")[0][:200], "kind": kind, "arch": arch[0] if arch else ""}
+
+
+def run_jobs(token: str, deadline: float) -> list[dict]:
+    """Every job of this run attempt, all pages (GitHub's API, the job's token with `actions: read`)."""
+    repo, run, attempt = (os.environ.get(k, "") for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+    if not (repo and run):
+        raise RuntimeError("not a GitHub Actions run")
+    jobs, page = [], 1
+    while len(jobs) < MAX_JOBS:
+        left = deadline - time.monotonic()
+        if left <= 0.05:
+            raise TimeoutError("out of time listing the run's jobs")
+        d = gh_api(f"/repos/{repo}/actions/runs/{run}/attempts/{attempt or 1}/jobs?per_page=100&page={page}",
+                   token, timeout=left)
+        jobs += d.get("jobs") or []
+        if not d.get("jobs") or len(jobs) >= d.get("total_count", 0):
+            return jobs
+        page += 1
+    return jobs
+
+
+def jobs_event(jobs: list[dict], args, now: float | None = None) -> dict | None:
+    """The test jobs (names matching --test-jobs; empty: every job but this one) and their times.
+    A job still running is marked `running`; this job (the one reporting) also gets its time so far."""
+    now = time.time() if now is None else now
+    me = os.environ.get("RUNNER_NAME")
+    pattern = args.test_jobs or ""
+    out = []
+    for j in jobs:
+        running = j.get("status") != "completed"
+        mine = running and bool(me) and j.get("runner_name") == me
+        if pattern and not re.search(pattern, j.get("name") or ""):
+            continue
+        if not pattern and mine:
+            continue
+        rec = {**job_shape(j.get("name") or ""), "running": running, "self": mine,
+               "started_at": j.get("started_at"), "completed_at": None if running else j.get("completed_at"),
+               "conclusion": None if running else j.get("conclusion"), "labels": (j.get("labels") or [])[:20]}
+        if running and j.get("started_at"):
+            start = datetime.fromisoformat(j["started_at"].replace("Z", "+00:00")).timestamp()
+            rec["elapsed_s"] = round(max(0.0, now - start), 1)
+        out.append(rec)
+    if not out:
+        return None
+    e = common("auryn.tia.jobs", args)
+    e["jobs"] = out
+    return e
+
+
 # ---------------------------------------------------------------------------- the safety check
 
 def _covered(test_id: str, ids: set) -> bool:
@@ -762,7 +831,7 @@ def otlp_body(events: list[dict], level: str) -> dict:
             for e in events]}]}]}
 
 
-DASHBOARD_ONLY = {"pr_number", "author_type", "listed", "checked_prs", "unchecked_prs", "miss_records"}
+DASHBOARD_ONLY = {"pr_number", "author_type", "listed", "checked_prs", "unchecked_prs", "miss_records", "jobs"}
 
 
 def for_level(e: dict, level: str) -> dict:
@@ -919,10 +988,14 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--run-url", default=None)
     c.add_argument("--runner", default="auto", choices=RUNNERS_JUNIT, help="who wrote the JUnit (default: detect)")
 
+    j = sub.add_parser("jobs")
+    j.add_argument("--test-jobs", default="", help="regular expression: the names of the jobs that run the tests"
+                   " (default: every job of the run but the reporting one)")
+
     return ap
 
 
-TIME_LIMITS = {"selection": 15.0, "tests": 30.0, "check": 120.0}
+TIME_LIMITS = {"selection": 15.0, "tests": 30.0, "check": 120.0, "jobs": 20.0}
 
 
 class _OutOfTime(BaseException):  # not an Exception: no inner `except Exception` may swallow it
@@ -965,12 +1038,41 @@ def main(argv=None) -> int:
             ev = check(a)
             if ev:
                 send([ev], a.level, a.endpoint, a.headers, a.budget)
+        elif a.cmd == "jobs":
+            ev = report_jobs(a)
+            if ev:
+                send([ev], a.level, a.endpoint, a.headers, a.budget)
     except (Exception, _OutOfTime) as e:  # noqa: BLE001 - never harm CI
         warn(f"skipped ({type(e).__name__}: {e})")
     finally:
         if hasattr(signal, "setitimer"):
             signal.setitimer(signal.ITIMER_REAL, 0)
     return 0
+
+
+def report_jobs(a) -> dict | None:
+    """The jobs event, or None: at `counts` (job times are for a repository's page), without a token or
+    `actions: read`, or when the API fails. Never an error: the run's job timing stays unknown."""
+    if a.level != "dashboard":
+        log("job times are sent at dashboard only: nothing sent")
+        return None
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if not token:
+        log("no GitHub token: job times not sent")
+        return None
+    try:
+        jobs = run_jobs(token, time.monotonic() + JOBS_BUDGET_S)
+    except urllib.error.HTTPError as e:
+        log(f"GitHub's API answered {e.code} listing the run's jobs (the job needs 'actions: read'):"
+            " job times not sent")
+        return None
+    except Exception as e:  # noqa: BLE001 - never harm CI
+        log(f"could not list the run's jobs ({type(e).__name__}): job times not sent")
+        return None
+    ev = jobs_event(jobs, a)
+    if ev is None:
+        log("no job matches --test-jobs: job times not sent")
+    return ev
 
 
 def check(a) -> dict | None:

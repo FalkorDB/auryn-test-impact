@@ -68,11 +68,42 @@ which a merged pull request's selection skipped, is a miss. Without the `report`
 selection numbers are sent. With telemetry on, each pull request run keeps its selection as a small
 artifact (`auryn-tia-selection-<pr>`, 30 days) for that check.
 
-`report` inputs: `junit` (a glob, required), `telemetry`, `telemetry-public`, `telemetry-endpoint`,
+`report` inputs: `junit` (a glob; empty in a job that runs no tests), `telemetry`, `telemetry-public`, `telemetry-endpoint`,
 `telemetry-headers` (as the main step), `runner` (who wrote the JUnit: `auto`, `pytest`, `go`,
 `cargo`, `nextest`, `jest`, `vitest`, `dotnet`, `maven`, `gradle`), `workers` (machines or processes
 the tests ran on side by side), `test-step-start` (epoch seconds when the test step started; empty:
-no test-step time is sent) and `github-token`.
+no test-step time is sent), `test-jobs` and `job-times` (below) and `github-token`.
+
+### Job times: the time saved, measured
+
+At `dashboard`, the `report` step also sends the run's **job times**, so the dashboard measures the
+CI time saved from the jobs as they ran: the median time of the same jobs over runs that ran every
+test, minus this run's. Run it in a job that needs every test job, so their times are final:
+
+```yaml
+  report-job-times:
+    needs: [select-tests, run-tests]      # every job that runs tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read                       # ← list this run's jobs
+      id-token: write                     # ← telemetry: the OIDC token
+    steps:
+      - uses: FalkorDB/auryn-test-impact/report@v1
+        with:
+          telemetry: dashboard
+          test-jobs: '^(select-tests|run-tests)'   # the jobs that run the tests (empty: every job but this one)
+```
+
+It lists the run attempt's jobs from GitHub's API (`actions: read`, the default for most workflows'
+token) and sends, per test job: its family (the job's own name up to the first space: `run-tests`,
+never a test file or matrix values), how it splits the tests (one job per test file, shards, or a
+single job), its architecture, conclusion, start and end times, and runner labels. A job still
+running is marked as such; the reporting job sends its time so far. Without the permission, or if
+the API fails, no job times are sent and the run is unaffected: the dashboard estimates that run's
+saving from its tests' recorded times, scaled by what full runs measured, or shows it as unknown.
+Run it on pushes to the default branch too: those runs run every test, so they keep the baseline
+current. `job-times: false` sends none.
 
 **`id-token: write` reaches every step of the job**, the tests included, and a pull request can
 change its tests. GitHub gives a fork's pull request no token, so this concerns branches of your own
@@ -84,7 +115,8 @@ service trusts this repository's tokens, pin its trust policy to the default bra
 ## It never fails or slows a job
 
 - One attempt to send, 2 seconds in all including the token request, no retries; each command stops
-  at a wall-clock limit (15 s; 30 s for the tests event; 120 s for the post-merge check).
+  at a wall-clock limit (15 s; 20 s for the job times; 30 s for the tests event; 120 s for the
+  post-merge check).
 - A failure (the collector down or refusing, a token request that fails, a bad input) is a warning
   on the run and nothing more: the exit code, the selection and the outputs never change, and every
   telemetry step runs with `continue-on-error`.
