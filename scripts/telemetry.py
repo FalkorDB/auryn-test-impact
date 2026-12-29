@@ -598,7 +598,7 @@ ARCH = re.compile(r"\b(amd64|arm64|x86_64|aarch64)\b")
 
 def job_shape(name: str, pattern: str = "") -> dict:
     """What the collector needs of a job's name, and no more. Its family: the text your --test-jobs
-    pattern matched (after any reusable-workflow prefix, up to the first space: `run-tests`), never
+    pattern matched (after any reusable-workflow prefix, up to the first space or bracket: `run-tests`), never
     the rest of the name; with no pattern, none. How it splits the tests (`file`: one job per test
     file; `shard`: "shard 2/4" or a matrix index "(2)"; else `single`) and its architecture, from the
     job's own name (not the calling workflow's)."""
@@ -607,7 +607,7 @@ def job_shape(name: str, pattern: str = "") -> dict:
             else "shard" if re.search(r"\bshard \d+/\d+", own) or re.search(r" \(\d+\)$", own) else "single")
     arch = ARCH.findall(own)
     m = re.search(pattern, name) if pattern else None
-    family = m.group(0).split(" / ")[-1].split(" ")[0][:64] if m else ""
+    family = re.split(r"[\s\[(]", m.group(0).split(" / ")[-1])[0][:64] if m else ""   # to a space or bracket
     return {"family": family, "kind": kind, "arch": arch[0] if arch else ""}
 
 
