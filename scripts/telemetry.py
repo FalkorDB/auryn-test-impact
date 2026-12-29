@@ -29,6 +29,7 @@ parameter labels.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import glob
 import json
 import os
@@ -252,7 +253,9 @@ def untimed_selected(sel: dict) -> int | None:
     durations = sel.get("durations")
     if not isinstance(durations, dict) or sel.get("run_all"):
         return None if not isinstance(durations, dict) else 0
-    bare = {re.sub(r"\[.*$", "", k) for k in (sel.get("tests") or {})}
+    # a test case's parameters ("t.py::name[1]") are one test; a path's own brackets ("app/[id]/x.ts")
+    # are not parameters, so only the last "::" part loses them
+    bare = {k if "::" not in k else re.sub(r"\[.*$", "", k) for k in (sel.get("tests") or {})}
     return sum(1 for b in bare if b not in durations and b.split("::", 1)[0] not in durations)
 
 
@@ -691,10 +694,15 @@ def job_log_count(job_id, token: str, deadline: float) -> int | None:
     try:
         with urllib.request.build_opener(_NoAuthRedirect).open(req, timeout=left) as r:
             parts, size = [], 0
+            sock = getattr(getattr(getattr(r, "fp", None), "raw", None), "_sock", None)
             while True:
-                if time.monotonic() >= deadline:
+                left = deadline - time.monotonic()
+                if left <= 0:
                     return None
-                chunk = r.read(1 << 16)
+                if sock is not None:   # as _read: each wait is bounded by the time left, not a trickle
+                    with contextlib.suppress(OSError):   # (the body may already be buffered, its socket closed)
+                        sock.settimeout(max(0.05, left))
+                chunk = r.read1(1 << 16) if hasattr(r, "read1") else r.read(1 << 16)
                 if not chunk:
                     break
                 size += len(chunk)
