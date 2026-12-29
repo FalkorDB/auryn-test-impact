@@ -5,7 +5,7 @@
 # graph is behind it). A fake GitHub compare API (a `curl` function); no network.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-for f in merged_onto parents is_pr_merge pr_base synced covered fetch_covered; do  # (the last three: run.sh calls them)
+for f in merged_onto parents is_pr_merge pr_base own_changes_ok synced covered fetch_covered; do  # (the last three: run.sh calls them)
   eval "$(awk -v f="$f() {" 'index($0, f) == 1 {on=1} on {print} on && $0 == "}" {exit}' "$here/../scripts/run.sh")"
   type "$f" >/dev/null 2>&1 || { echo "FAIL: $f() not found in run.sh"; exit 1; }
 done
@@ -47,8 +47,8 @@ API=fail
 check "graph behind, the API fails: the graph's commit" "$(base "$opened")" "$opened"
 API=diverged
 check "graph on no branch of merged_onto's: the graph's commit" "$(base "$side")" "$side"
-check "graph's commit unknown: the event's base" "$(base "")" "$opened"
-check "graph's commit not fetchable: the event's base" "$(base 0123456789012345678901234567890123456789)" "$opened"
+check "graph's commit unknown: nothing (every test runs)" "$(base "")" ""
+check "graph's commit not fetchable: nothing (every test runs)" "$(base 0123456789012345678901234567890123456789)" ""
 
 # a depth-1 checkout: no parents, no history; the graph's commits fetched by id, one each
 git init -q "$work/shallow"; cd "$work/shallow" || exit 1
@@ -61,7 +61,7 @@ API=behind;    check "depth-1, graph ahead (API: behind): the narrow diff" "$(ba
 API=ahead;     check "depth-1, graph behind (API: ahead): the graph's commit" "$(base "$opened")" "$opened"
 API=fail;      check "depth-1, graph behind, the API fails: the graph's commit" "$(base "$opened")" "$opened"
 API=nonsense;  check "depth-1, an unknown API answer: the graph's commit" "$(base "$opened")" "$opened"
-API=behind;    check "depth-1, graph ahead but its commit not here: the event's base" "$(base 0123456789012345678901234567890123456789)" "$opened"
+API=behind;    check "depth-1, graph ahead but its commit not here: nothing (every test runs)" "$(base 0123456789012345678901234567890123456789)" ""
 
 # Auryn's --own-changes: the commit it was merged onto, however far behind the graph is; no API call
 own_changes=true
@@ -69,8 +69,21 @@ API=ahead
 check "own changes, depth-1, graph behind: merged_onto" "$(base "$opened")" "$tip"
 check "  ... no API call" "$(asked)" none
 check "own changes, depth-1, graph ahead: merged_onto" "$(base "$later")" "$tip"
-check "own changes, graph's commit unknown: merged_onto" "$(base "")" "$tip"
+check "own changes, graph's commit unknown: nothing, never merged_onto" "$(base "")" ""
+check "own changes, graph's commit not fetchable: nothing" "$(base 0123456789012345678901234567890123456789)" ""
 own_changes=false
+
+# own_changes_ok: --own-changes only with an Auryn that has it and a known coverage commit. Unknown,
+# the graph behind: never merged_onto (the tests main gained since the graph's commit would be missed)
+auryn() { echo "  --own-changes  ..."; }
+own() { own_changes=false; ! own_changes_ok "$1" 2>/dev/null || own_changes=true; echo "$own_changes"; }
+check "own_changes_ok: coverage commit known" "$(own "$opened")" true
+check "own_changes_ok: coverage commit unknown" "$(own "")" false
+own_changes=$(own "")   # as run.sh sets it
+API=ahead; check "  ... unknown coverage commit, graph (synced) behind: the graph's commit" "$(base "$opened")" "$opened"
+auryn() { echo "  --merge-base  ..."; }
+check "own_changes_ok: an Auryn without --own-changes" "$(own "$opened")" false
+unset -f auryn
 
 cd "$work/repo" || exit 1
 own_changes=true

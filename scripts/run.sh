@@ -178,19 +178,21 @@ fetch_covered() {
 # Unknown, unfetchable or a failed API call: the wider choice, never the narrow one. Any other
 # commit checked out (not the merge of $PR_HEAD_SHA): the event's base. (Auryn 1.4.0+ diffs from
 # the coverage's commit itself when it knows it; this also covers a graph without one, and the
-# files the action reads from the diff.) With Auryn's --own-changes ($own_changes: 1.15.0+): always
-# merged_onto. Auryn then counts the pull request's own changes, and of the tests the default
-# branch's changes since the recording select, runs those that can reach them: a lockfile or a
-# workflow another pull request changed no longer runs the whole suite here.
+# files the action reads from the diff.) With Auryn's --own-changes ($own_changes: 1.15.0+, and only
+# when the graph knows its coverage's commit: Auryn counts the lag from that one): merged_onto.
+# Auryn then counts the pull request's own changes, and of the tests the default branch's changes
+# since the recording select, runs those that can reach them: a lockfile or a workflow another pull
+# request changed no longer runs the whole suite here. Nothing known of the graph's commit (none, or
+# one that can't be fetched): nothing (the caller runs every test), never the narrow diff.
 pr_base() {
   local onto graph=$1 status
   is_pr_merge || { echo "$BASE_SHA"; return 0; }
   onto=$(merged_onto)
-  if [ "${own_changes:-false}" = true ]; then echo "$onto"; return 0; fi
   if [ -z "$graph" ] || ! fetch "$graph"; then
-    [ "$onto" = "$BASE_SHA" ] || echo "The graph's commit is unknown or can't be fetched: comparing with the event's base, $BASE_SHA." >&2
-    echo "$BASE_SHA"; return 0
+    echo "The graph's commit is unknown or can't be fetched: running every test, as the graph may be behind $onto." >&2
+    return 0
   fi
+  if [ "${own_changes:-false}" = true ]; then echo "$onto"; return 0; fi
   if [ "$graph" = "$onto" ] || GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$onto" "$graph" 2>/dev/null; then
     echo "$onto"; return 0
   fi
@@ -201,6 +203,15 @@ pr_base() {
     *) echo "The graph is of $graph, not of $onto (${status:-the compare API failed}): comparing with the graph's commit, which also counts $DEFAULT_BRANCH's changes since." >&2
        echo "$graph" ;;
   esac
+}
+# Whether to pass Auryn's --own-changes (1.15.0+). $1 = the commit the graph's coverage is of (empty:
+# unknown). Only when it is known: Auryn counts the graph's lag from it, and with none it would count
+# no lag at all (pr_base then compares with the graph's commit instead).
+own_changes_ok() {
+  case "$(auryn tests-for --help 2>/dev/null || true)" in *--own-changes*) ;; *) return 1 ;; esac
+  [ -n "$1" ] && return 0
+  echo "The graph doesn't know its coverage's commit: comparing with the graph's commit, not counting the pull request's own changes alone." >&2
+  return 1
 }
 why_all() {  # $1 = tests-for JSON with a non-empty run_all
   jq -r '.run_all_reason // ((.run_all | join(", ")) + " changed")' <<<"$1"
@@ -444,17 +455,21 @@ case "$EVENT:$EVENT_ACTION" in
     # (copies carry it, syncs leave it). Without one, the commit it was synced to, only when the
     # default branch's graph is at the same one: a copy made before a push published a newer graph,
     # or an Auryn without --replace keeping the PR's first copy (synced to an earlier merge of the
-    # PR), would name a commit this copy isn't of. Unsure: none (pr_base: the event's base).
+    # PR), would name a commit this copy isn't of. Unsure: none (pr_base: every test runs).
+    covered_at=$(covered "$pr_graph")
     graph_at=""
     if [ "$EVENT" != merge_group ] && [ "$(git rev-parse HEAD)" != "$PR_HEAD_SHA" ]; then
-      graph_at=$(covered "$pr_graph")
+      graph_at=$covered_at
       if [ -z "$graph_at" ]; then
         graph_at=$(synced "$pr_graph")
         [ "$pr_graph" = "$main_graph" ] || [ "$graph_at" = "$(synced "$main_graph")" ] || graph_at=""
       fi
     fi
-    # Auryn 1.15.0+: the change is the pull request's own, however far behind the graph is (pr_base)
-    own_changes=false; case "$(auryn tests-for --help 2>/dev/null || true)" in *--own-changes*) own_changes=true ;; esac
+    # Auryn 1.15.0+: the change is the pull request's own, however far behind the graph is (pr_base).
+    # Only when the graph knows its coverage's commit: Auryn counts the lag from there, and without
+    # one (a recording that saw an untracked file, or a test it couldn't place) it would count none,
+    # missing the tests the default branch gained since. Then the graph's commit, as before.
+    own_changes=false; ! own_changes_ok "$covered_at" || own_changes=true
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
       "the graph's commit is gone"
@@ -475,6 +490,8 @@ case "$EVENT:$EVENT_ACTION" in
       # are exactly what it adds to the commit it was merged onto -- or, while the default branch's
       # graph is behind that commit, what it adds to the graph's (pr_base).
       base=$(pr_base "$graph_at")
+      [ -n "$base" ] || everything "the commit the default branch's graph is of is unknown, or can't be fetched: it may be behind the commit this pull request was merged onto, missing the tests added since." \
+        "the graph's commit is unknown"
     fi
     fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule
