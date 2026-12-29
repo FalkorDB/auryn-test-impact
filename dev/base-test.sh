@@ -5,7 +5,7 @@
 # graph is behind it). A fake GitHub compare API (a `curl` function); no network.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-for f in merged_onto parents is_pr_merge pr_base own_changes_ok synced covered fetch_covered; do  # (the last three: run.sh calls them)
+for f in merged_onto parents is_pr_merge pr_base own_changes_ok coverage_ancestor synced covered fetch_covered; do  # (the last three: run.sh calls them)
   eval "$(awk -v f="$f() {" 'index($0, f) == 1 {on=1} on {print} on && $0 == "}" {exit}' "$here/../scripts/run.sh")"
   type "$f" >/dev/null 2>&1 || { echo "FAIL: $f() not found in run.sh"; exit 1; }
 done
@@ -83,6 +83,26 @@ own_changes=$(own "")   # as run.sh sets it
 API=ahead; check "  ... unknown coverage commit, graph (synced) behind: the graph's commit" "$(base "$opened")" "$opened"
 auryn() { echo "  --merge-base  ..."; }
 check "own_changes_ok: an Auryn without --own-changes" "$(own "$opened")" false
+unset -f auryn
+
+# coverage_ancestor: --coverage-ancestor only with an Auryn that has it, and only when the graph's
+# coverage commit is known to be the base or before it (git with the history, else the compare API)
+auryn() { echo "  --own-changes  --coverage-ancestor  ..."; }
+anc() { rm -f "$work/asked"; if coverage_ancestor "$1" "$2" 2>/dev/null; then echo yes; else echo no; fi; }
+API=ahead;  check "coverage_ancestor, depth-1, the base after it (API: ahead)" "$(anc "$opened" "$tip")" yes
+check "  ... asked compare/coverage...base" "$(asked)" "https://api.example/repos/o/r/compare/$opened...$tip"
+API=behind; check "coverage_ancestor, depth-1, the coverage newer (API: behind)" "$(anc "$later" "$tip")" no
+API=diverged; check "coverage_ancestor, depth-1, diverged" "$(anc "$side" "$tip")" no
+API=fail;   check "coverage_ancestor, depth-1, the API fails" "$(anc "$opened" "$tip")" no
+API=nonsense; check "coverage_ancestor, depth-1, an unknown answer" "$(anc "$opened" "$tip")" no
+API=fail;   check "coverage_ancestor, the same commit: no API needed" "$(anc "$tip" "$tip")$(asked)" yesnone
+check "coverage_ancestor, coverage commit unknown" "$(anc "" "$tip")" no
+auryn() { echo "  --own-changes  ..."; }
+API=ahead;  check "coverage_ancestor, an Auryn without --coverage-ancestor" "$(anc "$opened" "$tip")$(asked)" nonone
+auryn() { echo "  --own-changes  --coverage-ancestor  ..."; }
+cd "$work/repo" || exit 1
+API=fail;   check "coverage_ancestor, with the history: git says so, no API call" "$(anc "$opened" "$tip")$(asked)" yesnone
+API=behind; check "coverage_ancestor, with the history, the coverage newer" "$(anc "$later" "$tip")" no
 unset -f auryn
 
 cd "$work/repo" || exit 1
