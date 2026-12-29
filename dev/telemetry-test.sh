@@ -37,11 +37,26 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.answer(200, {"value": "tok"})
         if self.path.startswith("/deny"):
             return self.answer(403, {"message": "Resource not accessible by integration"})
+        if self.path.startswith("/blob/"):   # where a job's log redirects: no token may follow
+            if self.headers.get("authorization"):
+                return self.answer(400, {"message": "a token sent to the blob store"})
+            body = "2026-12-29T10:04:59.1234567Z \x1b[32m===== 17 passed, 2 skipped, 3 deselected in 1.20s =====\x1b[0m\n"
+            b = body.encode(); self.send_response(200); self.send_header("content-length", str(len(b)))
+            self.end_headers(); self.wfile.write(b); return
+        if "/actions/jobs/" in self.path and self.path.endswith("/logs"):   # a job's log
+            jid = int(self.path.split("/actions/jobs/")[1].split("/")[0])
+            if jid == 40:
+                self.send_response(302); self.send_header("location", self.path.split("/repos/")[0] + "/blob/40")
+                self.send_header("content-length", "0"); self.end_headers(); return
+            text = {42: "test result: ok. 4 passed; 1 failed; 2 ignored; 0 measured\n"
+                        "5 passed in 0.10s\n"}.get(jid, "no summary here\n")
+            b = text.encode(); self.send_response(200); self.send_header("content-length", str(len(b)))
+            self.end_headers(); self.wfile.write(b); return
         if "/actions/runs/" in self.path and "/jobs" in self.path:   # GitHub's jobs API: two pages
             page = int(self.path.rsplit("page=", 1)[1])
             jobs = [{"name": "lint", "status": "completed", "conclusion": "success",
                      "started_at": "2026-12-29T10:00:00Z", "completed_at": "2026-12-29T10:01:00Z"},
-                    {"name": "ci / run-tests (1)", "status": "completed", "conclusion": "success",
+                    {"id": 40, "name": "ci / run-tests (1)", "status": "completed", "conclusion": "success",
                      "started_at": "2026-12-29T10:01:00Z", "completed_at": "2026-12-29T10:05:00Z",
                      "labels": ["ubuntu-latest"], "runner_name": "r1"},
                     {"name": "flow tests/flow/test_x.py (arm64)", "status": "completed", "conclusion": "failure",
@@ -165,6 +180,38 @@ echo '{"tests": {"t::a": [], "t::b": []}, "known_tests": 3729, "selected_tests":
 check "scope: no timed tests (Auryn < 1.9.3): unscoped, no total" "$(payload "$work/sel-old.json" --run-all false)" "unscoped None 291 None None"
 check "scope: unscoped run-all: no counts" "$(payload "$work/sel-old.json" --run-all true)" "unscoped None None None None"
 check "scope: no selection at all (no recording): nothing" "$(payload /nonexistent --run-all true)" "None None None None None"
+# a selected test the recording never timed (a new test) is selected all the same, its time unknown
+echo '{"tests": {"t.py::new_one": []}, "known_tests": 8, "selected_tests": 1, "durations": {},
+  "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 0, "selected_s": 0}}' > "$work/sel-new.json"
+check "scope: only untimed tests selected: 1 of 8, time unknown (never 100% saved)" \
+  "$(payload "$work/sel-new.json" --run-all false)" "recorded 8 1 None None"
+echo '{"tests": {"t.py::old[1]": [], "t.py::old[2]": [], "t.py::new_one": []}, "known_tests": 8, "selected_tests": 3,
+  "durations": {"t.py::old": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-mix.json"
+echo '{"tests": {"app/[id]/page.test.ts": [], "app/[id]/other.test.ts": []}, "known_tests": 8, "selected_tests": 2,
+  "durations": {"app/[id]/page.test.ts": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-br.json"
+echo '{"tests": {"app/[id]/t.py::case[1]": [], "app/[id]/t.py::case[2]": []}, "known_tests": 8, "selected_tests": 2,
+  "durations": {"app/[id]/t.py::case": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-br2.json"
+check "scope: a test's parameters, under a bracketed path: 1 of 7" "$(payload "$work/sel-br2.json" --run-all false)" "recorded 7 1 70 5"
+echo '{"tests": {"t.py::C::kind[std::string]": []}, "known_tests": 8, "selected_tests": 1,
+  "durations": {"t.py::C::kind": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-cc.json"
+check "scope: parameters holding '::': 1 of 7" "$(payload "$work/sel-cc.json" --run-all false)" "recorded 7 1 70 5"
+check "scope: a path's own brackets are no parameters: 2 of 8" "$(payload "$work/sel-br.json" --run-all false)" "recorded 8 2 70 5"
+check "scope: a timed test (two cases) and a new one: 2 of 8" "$(payload "$work/sel-mix.json" --run-all false)" "recorded 8 2 70 5"
+
+# ---- the post-merge check moves on only from a run past its last checked commit (a re-run of an
+# older push neither checks again nor moves "last checked" back)
+g="$work/hist"; mkdir -p "$g"
+git -C "$g" init -q && git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+c1=$(git -C "$g" rev-parse HEAD)
+git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two; c2=$(git -C "$g" rev-parse HEAD)
+newer() { (cd "$g" && python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import telemetry as t; print(t.newer_than(sys.argv[2] or None, sys.argv[3]))' "$here/../scripts" "$1" "$2"); }
+check "check: a newer push moves on" "$(newer "$c1" "$c2")" True
+check "check: a re-run of an older push doesn't" "$(newer "$c2" "$c1")" False
+check "check: the same commit again doesn't" "$(newer "$c2" "$c2")" False
+check "check: no checkpoint yet: it does" "$(newer "" "$c1")" True
+check "check: an unknown checkpoint (a replaced history): it doesn't" "$(newer 0123456789abcdef0123456789abcdef01234567 "$c2")" False
+check "report/action.yml: the check's state saved only when the check moved it" \
+  "$(grep -cF "if: steps.check.outputs.updated == 'true'" "$here/../report/action.yml")" 1
 
 # ---- failures: a warning and exit 0, in bounded time
 dead=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -242,6 +289,11 @@ has "  ... a job still running is marked" "$out" '"running": true'
 check "  ... a queued job is sent unfinished, not running" "$(python3 -c 'import json,sys; t=sys.stdin.read(); b=json.loads(t[t.index("{"):t.rindex("}")+1]); print([ (j["running"], j["completed_at"]) for j in b["events"][0]["jobs"] if j["family"]=="flow-queued"])' <<<"$out")" "[(False, None)]"
 has "  ... the reporting job: its time so far" "$out" '"self": true'
 has "  ... exit 0" "$out" "exit=0"
+ran() { python3 -c 'import json,sys; t=sys.stdin.read(); b=json.loads(t[t.index("{"):t.rindex("}")+1]); print(sorted((j["family"], j.get("tests_ran", -1)) for j in b["events"][0]["jobs"]))' <<<"$1"; }
+check "  ... each finished test job: the tests its log says ran (the redirect without the token)" "$(ran "$out")" \
+  "[('flow', -1), ('flow-queued', -1), ('report', -1), ('run-tests', -1), ('run-tests', -1), ('run-tests', 12), ('run-tests', 19)]"
+hasnt "  ... a job not finished: no log read" "$(cat "$work/requests")" "/actions/jobs/41/logs"
+hasnt "  ... a skipped or other job: no log read" "$(cat "$work/requests")" "/actions/jobs/0/logs"
 reset
 out=$(GITHUB_API_URL="$url/deny" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs)
 has "jobs: no 'actions: read': a log line" "$out" "the job needs 'actions: read'"

@@ -512,7 +512,7 @@ case "$EVENT:$EVENT_ACTION" in
   pull_request:*|merge_group:*)   # report() (report.sh) comments on a pull request only
     out graph "$pr_graph"
     run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-    everything() {  # no coverage to select from: run the whole suite. $1 = why, $2 = the same, short
+    everything() {  # no selection to make: run the whole suite. $1 = why, $2 = the same, short, $3 = its kind
       local line; line=$(oneline "all tests selected (whole suite: $2)")   # no coverage: no count of the tests either
       echo "::notice title=Auryn test impact::${line//%/%25}"
       echo "::notice::$1"
@@ -521,14 +521,14 @@ case "$EVENT:$EVENT_ACTION" in
       out selected ""; out total ""; out summary "$line"
       sel="" all=true why="$2" selected="" total="" detail="$1"
       report
-      telemetry selection --run-all true --reason-kind no_recording --artifact-dir "$RUNNER_TEMP/auryn-tia-selection"
+      telemetry selection --run-all true --reason-kind "${3:-no_recording}" --artifact-dir "$RUNNER_TEMP/auryn-tia-selection"
       exit 0
     }
     $unloadable && everything "the cached graph of $DEFAULT_BRANCH couldn't be loaded (an older Auryn or FalkorDB reading a newer one's, or a damaged save). The next push to $DEFAULT_BRANCH records a new one." \
-      "the cached graph couldn't be loaded"
+      "the cached graph couldn't be loaded" graph_unloadable
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
       everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)." \
-        "no coverage recorded yet"
+        "no coverage recorded yet" no_recording
     fi
     # A fresh copy every run: the default branch's coverage may have been recorded again since the
     # last one (its tests' "failed last run" flags too). GRAPH.COPY is atomic, and so is --replace's
@@ -562,7 +562,7 @@ case "$EVENT:$EVENT_ACTION" in
     own_changes=false; ! own_changes_ok "$covered_at" || own_changes=true
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
-      "the graph's commit is gone"
+      "the graph's commit is gone" graph_commit_gone
     $embedded || auryn graph expire "$pr_graph" "$graph_ttl"
     head=$(git rev-parse HEAD)
     if [ "$EVENT" = merge_group ]; then
@@ -581,7 +581,7 @@ case "$EVENT:$EVENT_ACTION" in
       # graph is behind that commit, what it adds to the graph's (pr_base).
       base=$(pr_base "$graph_at")
       [ -n "$base" ] || everything "the commit the default branch's graph is of is unknown, or can't be fetched: it may be behind the commit this pull request was merged onto, missing the tests added since." \
-        "the graph's commit is unknown"
+        "the graph's commit is unknown" graph_commit_unknown
     fi
     fetch "$base" || { echo "::error::Can't fetch the base commit $base."; exit 1; }
     # commit to commit: a diff against the working tree would look inside every submodule
@@ -596,7 +596,7 @@ case "$EVENT:$EVENT_ACTION" in
     sel=$(AURYN_GRAPH="$pr_graph" bounded auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"} ${own[@]+"${own[@]}"}) || rc=$?
     if timed_out "$rc"; then
       everything "Auryn's test selection took longer than ${SELECTION_TIMEOUT:-15} minutes (the selection-timeout input): every test runs rather than a selection cut short." \
-        "the test selection timed out"
+        "the test selection timed out" selection_timeout
     fi
     [ "$rc" = 0 ] || exit "$rc"
     echo "$sel"
