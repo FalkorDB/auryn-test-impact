@@ -123,6 +123,11 @@ if $embedded; then
   [ -f "$GRAPH_DIR/store.db" ] && cp "$GRAPH_DIR/store.db" "$AURYN_HOME/store.db"
   auryn install -y ${agents[@]+"${agents[@]}"} --backend local --trigger manual >/dev/null
   load_cached
+  # No automatic background saves in this job (keep() saves once, at the end): they cost a fork and
+  # a write each, and the one running when keep() comes refuses its SAVE. (keep() still waits one out.)
+  auryn list >/dev/null 2>&1 || true   # (starts the server when there was no cached graph)
+  "$RUNNER_TEMP/auryn-venv/bin/python" "$(dirname "$0")/save.py" off </dev/null 2>/dev/null \
+    || echo "::notice title=Auryn test impact::Couldn't turn off the embedded FalkorDB's automatic saves; the save at the end waits for one that's running."
 else
   conn=(--host "$FDB_HOST" --port "$FDB_PORT")
   [ -n "$FDB_USER" ] && conn+=(--username "$FDB_USER")
@@ -136,11 +141,11 @@ keep() {
   $embedded || return 0
   # SAVE writes the database and returns when it's on disk; the server dies with the job.
   # (Stopping it takes seconds, and a stop that times out is a kill, which saves nothing.)
-  "$RUNNER_TEMP/auryn-venv/bin/python" - <<'PY'
-import json, os, pathlib, redis
-info = json.loads((pathlib.Path(os.environ["AURYN_HOME"]) / "run" / "server.json").read_text())
-redis.Redis(host="127.0.0.1", port=int(info["port"])).save()
-PY
+  # save.py first waits out a background save the server is running: SAVE is refused meanwhile.
+  if ! "$RUNNER_TEMP/auryn-venv/bin/python" "$(dirname "$0")/save.py" save </dev/null; then
+    echo "::error title=Auryn test impact::The graph couldn't be saved; $DEFAULT_BRANCH's graph stays at its previous commit."
+    exit 1
+  fi
   mkdir -p "$GRAPH_DIR"; cp "$AURYN_HOME/store.db" "$GRAPH_DIR/store.db"
   out save true
 }
