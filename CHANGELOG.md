@@ -5,6 +5,24 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **A cached graph that can't be loaded no longer sticks.** When the embedded FalkorDB refused the
+  restored graph (one a newer FalkorDB saved, read after an `auryn-version` pin or a downgrade; a
+  truncated save), every push failed before saving and the next one restored the same entry, which
+  each restore kept from expiring: every pull request ran the whole suite, saying "no coverage
+  recorded yet". The run now tells that graph from a FalkorDB that doesn't start at all (it starts
+  again without the graph): a push sets it aside, records every test into a new graph and saves it;
+  a pull request runs the whole suite and says "the cached graph couldn't be loaded". A FalkorDB
+  that doesn't start even without it still fails the step.
+- **The graph never moves back.** "Re-run all jobs" on an older push run, after a newer one saved,
+  synced the newest graph back to the older commit, saved it as the newest entry, and the cleanup
+  deleted the newer one. A push run whose commit is an ancestor of the graph's now records nothing
+  (its tests still run), and the cleanup deletes only entries whose commit is this run's or an
+  ancestor of it (GitHub's compare API; unknown: kept).
+- Docs: a change to a CI workflow file runs the whole suite (Auryn 1.15.4+); a base branch changed after the run (the `edited` type); the telemetry
+  snippet checks out with `fetch-depth: 0`, which the post-merge check needs.
+
+## v1.16.2
+
 - **A cancelled job sends no tests event.** The report step runs with `if: always()`, so a job
   cancelled before its tests (a new push, a manual cancel) sent a tests event saying 0 tests run,
   which read as a run of nothing. It now sends no tests event and runs no post-merge check when the

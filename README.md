@@ -105,9 +105,14 @@ narrows what they collect.
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
 longer than your usual suite (add `pytest-xdist` to the install and it uses every core). It happens once:
 later pushes record only what they change. A push that changes a file needing the whole suite (a
-lockfile, a workflow) records every test again; with `full-recording: code`, only one that changes
+lockfile, a build file) records every test again; with `full-recording: code`, only one that changes
 such code (code run once per process, a build-time generator) does, and the scheduled run records
-every test as the backstop.
+every test as the backstop. A change to a CI workflow file (`.github/workflows/`, `.github/actions/`,
+or a GitLab, CircleCI, Azure Pipelines, Buildkite, Travis, AppVeyor, Bitbucket, Drone, Cirrus,
+Tekton or Woodpecker config, a `Jenkinsfile`) runs the whole suite on a pull request ("a CI workflow:
+it can change the environment the tests run in"; Auryn 1.15.4+). On a push it re-records every test
+with `full-recording: any`, but not with `code`: CI files aren't code. Dependabot's, Codecov's or
+the labeler's config, `CODEOWNERS` and templates still select only the tests naming them.
 
 **3. Open a pull request.** Only the affected tests run, and the pull request gets one short
 comment, updated on each push:
@@ -138,6 +143,33 @@ action runs more:
   depends on changes, the change affects 90% of the tests or more, there's no graph yet, or the
   action fails.
 - **A config or data file in a subfolder** runs every test under that folder.
+- **A graph the cache can't load** (one a newer Auryn or FalkorDB saved, read after a downgrade or
+  an `auryn-version` pin; a damaged save) is set aside: a pull request runs the whole suite ("the
+  cached graph couldn't be loaded"), and the next push records every test into a new graph.
+- **The graph never moves back:** a push run whose commit is older than the graph's ("Re-run all
+  jobs" on an older push, after a newer one saved) records nothing, and the cleanup never deletes
+  the graph of a commit it can't prove older.
+
+**Not covered: a base branch changed after the run.** Editing a pull request to target another
+branch starts no run with the default `pull_request` trigger, so its check keeps the selection made
+against the old base. To select again, add the `edited` type, and skip edits that don't change the
+base (a title, a description), in a concurrency group of their own so they never cancel a real run:
+
+```yaml
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: tests-${{ github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && '-edit' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    if: github.event.action != 'edited' || github.event.changes.base
+```
+
+Without it, push to the pull request (or close and reopen it) after changing its base.
 
 Pushes to your default branch keep running the whole suite, which also catches what coverage
 can't see, such as a test that depends on timing or on another test's leftovers.
