@@ -398,6 +398,7 @@ All inputs are optional.
 | `comment` | `true` | Keep one short comment on the pull request with the numbers. Needs `pull-requests: write`; without it, the run only notes that it couldn't comment |
 | `comment-artifact` | `false` | With `comment` on: when the comment can't be posted (a fork's pull request), upload it for a `workflow_run` workflow to post: see [comments on fork pull requests](#recipes) |
 | `run-all-above` | `90` | Run the whole suite when a change affects this percentage of the tests or more |
+| `selection-timeout` | `15` | Minutes the test selection may take. Past it, a pull request runs the whole suite and a push re-records every test's coverage. `0`: no limit |
 | `full-recording` | `any` | On the default branch, what makes a push re-record every test's coverage: `any` change needing the whole suite, or only `code` (a lockfile, workflow or manifest then re-records the tests the rest of the push selects; the scheduled run records every test). Auryn 1.15.0+ |
 | `runners` | detected | Which runners record coverage, e.g. `cargo` or `pytest go` |
 | `jobs` | CPU count | Tests run at a time while recording coverage; lower it when the recording runs out of memory (or set `jobs` in `.auryn/tests.toml`) |

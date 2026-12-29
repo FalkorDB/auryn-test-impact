@@ -34,6 +34,9 @@ inputs:
   run-all-above:
     description: When a change affects this percentage of the tests or more, run the whole suite instead of listing them (and on the default branch, re-record every test's coverage).
     default: "90"
+  selection-timeout:
+    description: "Minutes Auryn's test selection (tests-for) may take. Past it, a pull request runs the whole suite, and a push to the default branch re-records every test's coverage: never a selection cut short. \"0\": no limit."
+    default: "15"
   full-recording:
     description: "On the default branch, what makes a push re-record every test's coverage. \"any\" (the default): any change that needs the whole suite. \"code\": only a change to code (once-per-process code, a build-time generator) or a missing coverage commit; a push that changes only other files needing the whole suite (a lockfile, a workflow, a manifest) re-records the tests the rest of it selects, and the scheduled run records every test. Needs Auryn 1.15.0+ (run_all_code, run_all_rest); with an older one, \"any\"."
     default: any
@@ -201,6 +204,7 @@ runs:
         RUNNERS: ${{ inputs.runners }}
         JOBS: ${{ inputs.jobs }}
         RUN_ALL_ABOVE: ${{ inputs.run-all-above }}
+        SELECTION_TIMEOUT: ${{ inputs.selection-timeout }}
         FULL_RECORDING: ${{ inputs.full-recording }}
         DEFAULT_BRANCH: ${{ inputs.default-branch }}
         EVENT: ${{ github.event_name }}
@@ -271,7 +275,9 @@ runs:
     # other caches, and GitHub evicts the oldest first when it fills. PREFIX leaves out the plugin
     # set, so entries built with an earlier set go too.
     - name: Delete older graph entries
-      if: inputs.falkordb-host == '' && (steps.run.outputs.save == 'true' || github.event.action == 'closed')
+      # (a closed pull request: its own entries, refs/pull/N/merge -- never on pull_request_target,
+      # whose github.ref is the base branch: that deleted the default branch's graph)
+      if: inputs.falkordb-host == '' && (steps.run.outputs.save == 'true' || (github.event.action == 'closed' && github.event_name == 'pull_request'))
       continue-on-error: true
       shell: bash
       env:

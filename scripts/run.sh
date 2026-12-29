@@ -57,6 +57,17 @@ telemetry_sel() {  # $1 = the tests-for JSON, then the selection arguments
   telemetry selection --selection "$RUNNER_TEMP/auryn-selection.json" "$@"
 }
 now() { date +%s.%N; }
+# Run a command for at most SELECTION_TIMEOUT minutes (0 or empty: no limit). Exit 124 when it ran
+# out of time: the caller falls back to the whole suite (a pull request) or a full recording (a push).
+bounded() {
+  local m=${SELECTION_TIMEOUT:-15}
+  case "$m" in ''|0) "$@"; return ;; *[!0-9]*) echo "::error::selection-timeout must be a number of minutes, not '$m'." >&2; exit 1 ;; esac
+  if command -v timeout >/dev/null 2>&1; then timeout -k 30 "$((m * 60))" "$@"; return; fi
+  if command -v gtimeout >/dev/null 2>&1; then gtimeout -k 30 "$((m * 60))" "$@"; return; fi
+  local rc=0; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$((m * 60))" "$@" || rc=$?   # (macOS)
+  [ "$rc" = 142 ] && return 124; return "$rc"
+}
+timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }   # (137: killed after the grace period)
 since() { awk -v a="$1" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }'; }
 # One line: no newline may start another output in $GITHUB_OUTPUT, or another ::command::.
 oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
@@ -271,8 +282,11 @@ decide() {
   elif [ -z "$prev" ] || ! fetch "$prev"; then why="a new graph"
   else
     fetch_covered "$g"
-    sel=$(AURYN_GRAPH="$g" auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json)
-    if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null && ! coverage_holds "$sel"; then why="$(why_all "$sel")"
+    local rc=0
+    sel=$(AURYN_GRAPH="$g" bounded auryn tests-for --base "$prev" --head "$(git rev-parse HEAD)" --json) || rc=$?
+    if timed_out "$rc"; then why="the test selection took longer than ${SELECTION_TIMEOUT:-15} minutes (selection-timeout)"; sel=""
+    elif [ "$rc" != 0 ]; then exit "$rc"
+    elif jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null && ! coverage_holds "$sel"; then why="$(why_all "$sel")"
     elif jq -e '.known_tests == 0' <<<"$sel" >/dev/null; then why="no coverage recorded yet"
     # (with full-recording: code and only non-code files needing every test, sel is the rest of the
     # selection: coverage_holds)
@@ -419,6 +433,9 @@ case "$EVENT:$EVENT_ACTION" in
     fi
     ;;
   pull_request:closed|pull_request_target:closed)
+    # (embedded: the graph is the cache's; tidy.sh drops a pull request's entries, and pr_graph is
+    # the default branch's name here)
+    $embedded && exit 0
     auryn graph delete "$pr_graph" --missing-ok
     ;;
   pull_request:*|merge_group:*)   # report() (report.sh) comments on a pull request only
@@ -502,7 +519,13 @@ case "$EVENT:$EVENT_ACTION" in
       *--pytest-plugin*) plugin=(--pytest-plugin "$plugin_dir") ;; esac
     sel_t0=$(now)
     own=(); ! $own_changes || own=(--own-changes)
-    sel=$(AURYN_GRAPH="$pr_graph" auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"} ${own[@]+"${own[@]}"})
+    rc=0
+    sel=$(AURYN_GRAPH="$pr_graph" bounded auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"} ${own[@]+"${own[@]}"}) || rc=$?
+    if timed_out "$rc"; then
+      everything "Auryn's test selection took longer than ${SELECTION_TIMEOUT:-15} minutes (the selection-timeout input): every test runs rather than a selection cut short." \
+        "the test selection timed out"
+    fi
+    [ "$rc" = 0 ] || exit "$rc"
     echo "$sel"
     if ! $embedded && [ "$EVENT" = merge_group ]; then  # selected: the group's copy is done with
       auryn graph delete "$pr_graph" --missing-ok ||
