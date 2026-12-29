@@ -5,7 +5,7 @@
 # graph is behind it). A fake GitHub compare API (a `curl` function); no network.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-for f in merged_onto parents is_pr_merge pr_base synced covered fetch_covered; do  # (the last three: run.sh calls them)
+for f in merged_onto parents is_pr_merge pr_base own_changes_ok synced covered fetch_covered; do  # (the last three: run.sh calls them)
   eval "$(awk -v f="$f() {" 'index($0, f) == 1 {on=1} on {print} on && $0 == "}" {exit}' "$here/../scripts/run.sh")"
   type "$f" >/dev/null 2>&1 || { echo "FAIL: $f() not found in run.sh"; exit 1; }
 done
@@ -72,6 +72,18 @@ check "own changes, depth-1, graph ahead: merged_onto" "$(base "$later")" "$tip"
 check "own changes, graph's commit unknown: nothing, never merged_onto" "$(base "")" ""
 check "own changes, graph's commit not fetchable: nothing" "$(base 0123456789012345678901234567890123456789)" ""
 own_changes=false
+
+# own_changes_ok: --own-changes only with an Auryn that has it and a known coverage commit. Unknown,
+# the graph behind: never merged_onto (the tests main gained since the graph's commit would be missed)
+auryn() { echo "  --own-changes  ..."; }
+own() { own_changes=false; ! own_changes_ok "$1" 2>/dev/null || own_changes=true; echo "$own_changes"; }
+check "own_changes_ok: coverage commit known" "$(own "$opened")" true
+check "own_changes_ok: coverage commit unknown" "$(own "")" false
+own_changes=$(own "")   # as run.sh sets it
+API=ahead; check "  ... unknown coverage commit, graph (synced) behind: the graph's commit" "$(base "$opened")" "$opened"
+auryn() { echo "  --merge-base  ..."; }
+check "own_changes_ok: an Auryn without --own-changes" "$(own "$opened")" false
+unset -f auryn
 
 cd "$work/repo" || exit 1
 own_changes=true

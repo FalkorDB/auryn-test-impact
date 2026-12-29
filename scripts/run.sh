@@ -204,6 +204,15 @@ pr_base() {
        echo "$graph" ;;
   esac
 }
+# Whether to pass Auryn's --own-changes (1.15.0+). $1 = the commit the graph's coverage is of (empty:
+# unknown). Only when it is known: Auryn counts the graph's lag from it, and with none it would count
+# no lag at all (pr_base then compares with the graph's commit instead).
+own_changes_ok() {
+  case "$(auryn tests-for --help 2>/dev/null || true)" in *--own-changes*) ;; *) return 1 ;; esac
+  [ -n "$1" ] && return 0
+  echo "The graph doesn't know its coverage's commit: comparing with the graph's commit, not counting the pull request's own changes alone." >&2
+  return 1
+}
 why_all() {  # $1 = tests-for JSON with a non-empty run_all
   jq -r '.run_all_reason // ((.run_all | join(", ")) + " changed")' <<<"$1"
 }
@@ -460,12 +469,7 @@ case "$EVENT:$EVENT_ACTION" in
     # Only when the graph knows its coverage's commit: Auryn counts the lag from there, and without
     # one (a recording that saw an untracked file, or a test it couldn't place) it would count none,
     # missing the tests the default branch gained since. Then the graph's commit, as before.
-    own_changes=false
-    case "$(auryn tests-for --help 2>/dev/null || true)" in *--own-changes*)
-      if [ -n "$covered_at" ]; then own_changes=true
-      else echo "The graph doesn't know its coverage's commit: comparing with the graph's commit, not counting the pull request's own changes alone."
-      fi ;;
-    esac
+    own_changes=false; ! own_changes_ok "$covered_at" || own_changes=true
     gone=false; at_head "$pr_graph"   # (not `at_head || ...`: that would switch off set -e inside it)
     $gone && everything "the graph's commit is gone (a force-push?). The next push to $DEFAULT_BRANCH builds a fresh one." \
       "the graph's commit is gone"
