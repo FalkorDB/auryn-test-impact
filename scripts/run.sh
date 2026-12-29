@@ -64,9 +64,10 @@ bounded() {
   case "$m" in ''|*[!0-9]*) [ -z "$m" ] || { echo "::error::selection-timeout must be a number of minutes, not '$m'." >&2; exit 1; } ;; esac
   m=$((10#${m:-0}))   # (decimal: `08` isn't octal)
   [ "$m" = 0 ] && { "$@"; return; }
-  if command -v timeout >/dev/null 2>&1; then timeout -k 30 "$((m * 60))" "$@"; return; fi
-  if command -v gtimeout >/dev/null 2>&1; then gtimeout -k 30 "$((m * 60))" "$@"; return; fi
-  local rc=0; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$((m * 60))" "$@" || rc=$?   # (macOS)
+  local s=${_BOUNDED_SECONDS:-$((m * 60))}   # (dev/bounded-test.sh: seconds)
+  if command -v timeout >/dev/null 2>&1; then timeout -k 30 "$s" "$@"; return; fi
+  if command -v gtimeout >/dev/null 2>&1; then gtimeout -k 30 "$s" "$@"; return; fi
+  local rc=0; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@" || rc=$?   # (macOS)
   [ "$rc" = 142 ] && return 124; return "$rc"
 }
 timed_out() { [ "$1" = 124 ] || [ "$1" = 137 ]; }   # (137: killed after the grace period)
