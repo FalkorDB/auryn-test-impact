@@ -601,13 +601,16 @@ def job_shape(name: str, pattern: str = "") -> dict:
     pattern matched (after any reusable-workflow prefix, up to the first space or bracket: `run-tests`), never
     the rest of the name; with no pattern, none. How it splits the tests (`file`: one job per test
     file; `shard`: "shard 2/4" or a matrix index "(2)"; else `single`) and its architecture, from the
-    job's own name (not the calling workflow's)."""
+    job's own name (not the calling workflow's). Name the family in --test-jobs, not what follows it
+    (`^run-tests`, not `^run-tests.*`): a family that looks like a path or file name is never sent."""
     own = name.split(" / ")[-1]
     kind = ("file" if re.search(r"\btests?/\S", own) or re.search(r"\.(py|rs|go|js|ts|java|rb|cs)\b", own)
             else "shard" if re.search(r"\bshard \d+/\d+", own) or re.search(r" \(\d+\)$", own) else "single")
     arch = ARCH.findall(own)
     m = re.search(pattern, name) if pattern else None
     family = re.split(r"[\s\[(]", m.group(0).split(" / ")[-1])[0][:64] if m else ""   # to a space or bracket
+    if re.search(r"[/\\.:]", family):   # a path or file name (a broad pattern matched past the family): none
+        family = ""
     return {"family": family, "kind": kind, "arch": arch[0] if arch else ""}
 
 

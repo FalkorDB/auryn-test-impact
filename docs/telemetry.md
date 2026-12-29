@@ -92,7 +92,7 @@ test, minus this run's. Run it in a job that needs every test job, so their time
       - uses: FalkorDB/auryn-test-impact/report@v1
         with:
           telemetry: dashboard
-          test-jobs: '^(select-tests|run-tests)'   # the jobs that run the tests (empty: every job but this one)
+          test-jobs: '^(select-tests|run-tests)'   # the test jobs' families, not what follows (empty: every job but this one)
 ```
 
 It lists the run attempt's jobs from GitHub's API (`actions: read`, the default for most workflows'

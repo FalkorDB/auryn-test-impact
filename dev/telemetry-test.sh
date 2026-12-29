@@ -246,6 +246,12 @@ t0=$(date +%s)
 out=$(GITHUB_API_URL="$url/slow" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" --time-limit 2 jobs)
 check "jobs: a slow GitHub API: bounded" "$(( $(date +%s) - t0 <= 3 ))" 1
 has "  ... exit 0" "$out" "exit=0"
+# a broad pattern: the family is never a path
+reset
+out=$(GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs --test-jobs '.*')
+hasnt "jobs: a broad pattern never sends a path" "$out" "test_y"
+hasnt "  ... nor a file" "$out" "test_x"
+
 # no check run id: a runner name two running jobs share names neither as this job
 reset
 out=$(JOB_CHECK_RUN_ID="" GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs)

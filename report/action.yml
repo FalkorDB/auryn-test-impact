@@ -23,7 +23,7 @@ inputs:
     description: Epoch seconds when the test step started (e.g. a step that runs `date +%s` into an output). Empty = no test-step time is sent.
     default: ""
   test-jobs:
-    description: "With telemetry: dashboard, from a job that runs after the test jobs: a regular expression of the names of the jobs that run the tests. The run's job times (GitHub's API) are sent for those jobs, so the dashboard measures the time saved. Empty: every job of the run but this one. Needs 'actions: read'. Set job-times: false to send none."
+    description: "With telemetry: dashboard, from a job that runs after the test jobs: a regular expression of the names of the jobs that run the tests, matching their family and not what follows it ('^run-tests', not '^run-tests.*'). The run's job times (GitHub's API) are sent for those jobs, so the dashboard measures the time saved. Empty: every job of the run but this one. Needs 'actions: read'. Set job-times: false to send none."
     default: ""
   job-times:
     description: "true: send the run's job times (dashboard only). false: don't."
