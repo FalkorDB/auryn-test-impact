@@ -1,0 +1,31 @@
+# For a PRIVATE scratch repo only (GitHub restricts pull_request_target on public ones). setup.sh --prt installs it.
+name: prt
+on:
+  pull_request_target:
+    types: [opened, closed]
+permissions:
+  contents: read
+  actions: write
+  pull-requests: write
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Graph cache entries before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/actions/caches?per_page=100" --jq '.actions_caches[] | [.key, .ref, .created_at] | @tsv'
+      - uses: actions/checkout@v7
+      - id: auryn
+        uses: FalkorDB/auryn-test-impact@__REF__
+        continue-on-error: true
+      - name: Dump outputs
+        env:
+          O: ${{ toJSON(steps.auryn.outputs) }}
+          OUTCOME: ${{ steps.auryn.outcome }}
+          REF: ${{ github.ref }}
+        run: echo "ref=$REF outcome=$OUTCOME"; echo "$O"
+      - name: Graph cache entries after
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/actions/caches?per_page=100" --jq '.actions_caches[] | [.key, .ref, .created_at] | @tsv'

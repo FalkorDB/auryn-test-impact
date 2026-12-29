@@ -1,0 +1,67 @@
+# The README quick start, plus telemetry (dashboard, unlisted) and the job-times report. dev/e2e/setup.sh fills __REF__.
+name: tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  merge_group:
+
+permissions:
+  contents: read
+  actions: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ fromJSON(vars.TIA_TIMEOUT || '20') }}
+    env:
+      TIA_SLOW: ${{ vars.TIA_SLOW || '0' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -e . pytest pytest-cov
+
+      - id: auryn
+        uses: FalkorDB/auryn-test-impact@__REF__
+        continue-on-error: true
+        with:
+          telemetry: dashboard
+          telemetry-public: false
+
+      - name: Run the tests
+        env:
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' || steps.auryn.outputs.pytest-plugin-dir == '' }}
+          SELECT: ${{ steps.auryn.outputs.pytest-plugin-dir }}
+        run: |
+          if [ "$ALL" = true ]; then pytest --junitxml=reports/junit.xml
+          elif [ -s "$SELECT/auryn_tests.txt" ]; then PYTHONPATH="$SELECT${PYTHONPATH:+:$PYTHONPATH}" pytest -p auryn_select --junitxml=reports/junit.xml
+          else echo "No tests affected."; fi
+      - uses: FalkorDB/auryn-test-impact/report@__REF__
+        if: always()
+        with:
+          telemetry: dashboard
+          telemetry-public: false
+          junit: reports/*.xml
+
+  report-job-times:
+    needs: [test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: FalkorDB/auryn-test-impact/report@__REF__
+        with:
+          telemetry: dashboard
+          telemetry-public: false
+          test-jobs: '^test'
