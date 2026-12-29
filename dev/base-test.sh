@@ -95,6 +95,9 @@ API=behind; check "coverage_ancestor, depth-1, the coverage newer (API: behind)"
 API=diverged; check "coverage_ancestor, depth-1, diverged" "$(anc "$side" "$tip")" no
 API=fail;   check "coverage_ancestor, depth-1, the API fails" "$(anc "$opened" "$tip")" no
 API=nonsense; check "coverage_ancestor, depth-1, an unknown answer" "$(anc "$opened" "$tip")" no
+curl() { echo "${*: -1}" > "$work/asked"; printf '{"status": "ahead"}'; return 28; }
+check "coverage_ancestor, depth-1, a call cut short after printing ahead" "$(anc "$opened" "$tip")" no
+curl() { echo "${*: -1}" > "$work/asked"; [ "$API" = fail ] && return 22; printf '{"status": "%s"}' "$API"; }
 API=fail;   check "coverage_ancestor, the same commit: no API needed" "$(anc "$tip" "$tip")$(asked)" yesnone
 check "coverage_ancestor, coverage commit unknown" "$(anc "" "$tip")" no
 auryn() { echo "  --own-changes  ..."; }
@@ -102,7 +105,7 @@ API=ahead;  check "coverage_ancestor, an Auryn without --coverage-ancestor" "$(a
 auryn() { echo "  --own-changes  --coverage-ancestor  ..."; }
 cd "$work/repo" || exit 1
 API=fail;   check "coverage_ancestor, with the history: git says so, no API call" "$(anc "$opened" "$tip")$(asked)" yesnone
-API=behind; check "coverage_ancestor, with the history, the coverage newer" "$(anc "$later" "$tip")" no
+API=ahead; check "coverage_ancestor, with the history, the coverage newer: git's no is final, no API call" "$(anc "$later" "$tip")$(asked)" nonone
 unset -f auryn
 
 cd "$work/repo" || exit 1
