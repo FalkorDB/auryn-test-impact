@@ -1059,6 +1059,11 @@ def main(argv=None) -> int:
                 write_artifact(sel, a)
             send([selection_event(sel, a)], a.level, a.endpoint, a.headers, a.budget)
         elif a.cmd == "tests":
+            # no JUnit file: the tests didn't run (the job was cancelled, or failed before them), so
+            # there is no result to send; a tests event saying 0 run would read as a run of nothing
+            if not glob.glob(a.junit, recursive=True):
+                log("no JUnit file matches --junit: no tests event sent")
+                return 0
             send([tests_event(junit_cases(a.junit), a)], a.level, a.endpoint, a.headers, a.budget)
         elif a.cmd == "check":
             ev = check(a)

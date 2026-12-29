@@ -207,6 +207,18 @@ check "a slow GitHub API: stopped at the time limit" "$(( $(date +%s) - t0 <= 3 
 has "  ... a warning" "$out" "over its 1 s limit"
 has "  ... exit 0" "$out" "exit=0"
 
+# ---- the tests event: none without a JUnit file (the job was cancelled, or failed before its tests)
+reset
+out=$(emit --level counts --endpoint "$url" tests --junit "$work/missing-*.xml")
+has "tests: no JUnit file: a log line" "$out" "no JUnit file matches --junit"
+check "  ... nothing sent, no token asked" "$(requests)" 0
+has "  ... exit 0" "$out" "exit=0"
+reset
+out=$(emit --level counts --endpoint "$url" tests --junit "$work/r.xml")
+has "tests: a JUnit file: sent" "$out" '"tests_run": 1'
+check "  ... a token and the event" "$(requests)" 2
+check "report/action.yml: no tests event or check from a cancelled job" "$(grep -c 'if: "!cancelled() && (inputs.telemetry' "$here/../report/action.yml")" 2
+
 # ---- the run's job times (schema 2): GitHub's jobs API, every page, at dashboard only
 reset
 export GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=2 RUNNER_NAME=me JOB_CHECK_RUN_ID=43
