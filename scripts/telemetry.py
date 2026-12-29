@@ -596,16 +596,23 @@ def tests_event(cases: list[dict], args) -> dict:
 ARCH = re.compile(r"\b(amd64|arm64|x86_64|aarch64)\b")
 
 
+SAFE_FAMILY = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+
+
 def job_shape(name: str) -> dict:
     """What the collector needs of a job's name, and no more: its family (its own name, after any
     reusable-workflow prefix, up to the first space: `run-tests`), how it splits the tests (`file`: one
     job per test file; `shard`: "shard 2/4" or a matrix index "(2)"; else `single`), and its architecture.
-    Never the rest of the name (a test file, matrix values)."""
+    Never the rest of the name (a test file, matrix values). A family that could hold a path or a value
+    (a slash, a dot, a digit run, anything but letters, digits, - and _) is sent empty."""
     own = name.split(" / ")[-1]
-    kind = ("file" if re.search(r"\btests?/\S", name)
+    kind = ("file" if re.search(r"\btests?/\S", name) or re.search(r"\.(py|rs|go|js|ts|java|rb|cs)\b", name)
             else "shard" if re.search(r"\bshard \d+/\d+", name) or re.search(r" \(\d+\)$", name) else "single")
     arch = ARCH.findall(name)
-    return {"family": own.split(" ")[0][:200], "kind": kind, "arch": arch[0] if arch else ""}
+    family = own.split(" ")[0]
+    if not SAFE_FAMILY.match(family) or re.search(r"\d{2,}", family):
+        family = ""
+    return {"family": family, "kind": kind, "arch": arch[0] if arch else ""}
 
 
 def run_jobs(token: str, deadline: float) -> list[dict]:
@@ -618,8 +625,12 @@ def run_jobs(token: str, deadline: float) -> list[dict]:
         left = deadline - time.monotonic()
         if left <= 0.05:
             raise TimeoutError("out of time listing the run's jobs")
-        d = gh_api(f"/repos/{repo}/actions/runs/{run}/attempts/{attempt or 1}/jobs?per_page=100&page={page}",
-                   token, timeout=left)
+        url = (os.environ.get("GITHUB_API_URL", "https://api.github.com")
+               + f"/repos/{repo}/actions/runs/{run}/attempts/{attempt or 1}/jobs?per_page=100&page={page}")
+        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
+                                                   "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=left) as r:   # the whole answer by the deadline
+            d = json.loads(_read(r, deadline, limit=16 << 20))
         jobs += d.get("jobs") or []
         if not d.get("jobs") or len(jobs) >= d.get("total_count", 0):
             return jobs
@@ -627,16 +638,29 @@ def run_jobs(token: str, deadline: float) -> list[dict]:
     return jobs
 
 
+def self_job(jobs: list[dict]) -> dict | None:
+    """The reporting job: by its check run id (the `job.check_run_id` context, JOB_CHECK_RUN_ID) when
+    known, else the one running job on this runner's name; None when that isn't one job (a name can be
+    reused): then no job is taken for this one."""
+    cid = os.environ.get("JOB_CHECK_RUN_ID") or ""
+    if cid.isdigit():
+        hit = [j for j in jobs if str(j.get("id")) == cid]
+        return hit[0] if hit else None
+    me = os.environ.get("RUNNER_NAME")
+    hit = [j for j in jobs if me and j.get("status") != "completed" and j.get("runner_name") == me]
+    return hit[0] if len(hit) == 1 else None
+
+
 def jobs_event(jobs: list[dict], args, now: float | None = None) -> dict | None:
     """The test jobs (names matching --test-jobs; empty: every job but this one) and their times.
     A job still running is marked `running`; this job (the one reporting) also gets its time so far."""
     now = time.time() if now is None else now
-    me = os.environ.get("RUNNER_NAME")
     pattern = args.test_jobs or ""
+    me = self_job(jobs)
     out = []
     for j in jobs:
         running = j.get("status") != "completed"
-        mine = running and bool(me) and j.get("runner_name") == me
+        mine = me is not None and j is me
         if pattern and not re.search(pattern, j.get("name") or ""):
             continue
         if not pattern and mine:

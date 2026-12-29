@@ -105,6 +105,7 @@ runs:
         AURYN_ACTION_VERSION: ${{ github.action_ref }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         TEST_JOBS: ${{ inputs.test-jobs }}
+        JOB_CHECK_RUN_ID: ${{ job.check_run_id }}   # this job's id in the jobs API: which job is reporting
       run: |
         python3 "$GITHUB_ACTION_PATH/../scripts/telemetry.py" jobs --test-jobs "$TEST_JOBS" \
           || echo "::warning title=Auryn telemetry::the job times were skipped; CI is unaffected."
