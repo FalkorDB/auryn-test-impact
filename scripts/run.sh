@@ -287,20 +287,23 @@ big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of th
 # newer one saved. Recording would move the newest graph back to the older commit, save it as the
 # newest entry, and the tidy step would delete the newer one. Such a run records nothing (its tests
 # still run). $1 = the commit the graph is at (empty: none). True when HEAD is an ancestor of it.
-# Ancestry: git when it has the history, else GitHub's compare API (a depth-1 checkout). Unknown
-# (the API fails): only the branch's tip records; never a run that might move the graph back.
+# Ancestry: git when it has the history, else GitHub's compare API (a depth-1 checkout). Anything
+# else -- the API fails, the graph's commit can't be fetched (gone after a force-push, or a network
+# error), or the histories diverged (a re-run from a history a force-push replaced) -- only the
+# branch's tip records: never a run that might move the graph back.
 behind_graph() {
   local at=$1 head status tip
   head=$(git rev-parse HEAD)
   [ -n "$at" ] && [ "$at" != "$head" ] || return 1
-  fetch "$at" || return 1   # the graph's commit gone (a force-push): at_head starts it again
-  GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$at" "$head" 2>/dev/null && return 1
-  GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$head" "$at" 2>/dev/null && return 0
+  if fetch "$at"; then
+    GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$at" "$head" 2>/dev/null && return 1
+    GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$head" "$at" 2>/dev/null && return 0
+  fi
   status=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
     "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$at...$head" 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true)
   case "$status" in
-    behind) return 0 ;;          # HEAD is a commit before the graph's
-    ahead|diverged) return 1 ;;  # after it, or a force-push since: the sync moves the graph on
+    behind) return 0 ;;  # HEAD is a commit before the graph's
+    ahead) return 1 ;;   # after it: the sync moves the graph on
   esac
   tip=$(git ls-remote origin "refs/heads/$DEFAULT_BRANCH" 2>/dev/null | cut -f1 || true)
   [ -n "$tip" ] && [ "$tip" = "$head" ] && return 1

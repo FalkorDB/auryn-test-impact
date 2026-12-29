@@ -72,7 +72,13 @@ git remote add origin "$work/origin.git"
 API=behind; check "depth-1, the API: HEAD behind the graph's commit: records nothing" "$(behind "$new" "$old")" behind
 check "  ... asked compare/graph...HEAD" "$(cat "$work/asked")" "https://api.example/repos/o/r/compare/$new...$old"
 API=ahead;    check "depth-1, the API: ahead: records" "$(behind "$old" "$new")" records
-API=diverged; check "depth-1, the API: diverged (a force-push): records" "$(behind "$old" "$new")" records
+API=diverged; check "depth-1, the API: diverged, HEAD is the tip (a force-push): records" "$(behind "$old" "$new")" records
+API=diverged; check "depth-1, the API: diverged, HEAD isn't the tip (a replaced history re-run): records nothing" "$(behind "$new" "$old")" behind
+gone=0123456789012345678901234567890123456789
+API=ahead;    check "the graph's commit can't be fetched, the API: ahead: records" "$(behind "$gone" "$new")" records
+API=behind;   check "the graph's commit can't be fetched, the API: behind: records nothing" "$(behind "$gone" "$old")" behind
+API=fail;     check "the graph's commit can't be fetched, the API fails, HEAD isn't the tip: records nothing" "$(behind "$gone" "$old")" behind
+API=fail;     check "the graph's commit can't be fetched, the API fails, HEAD is the tip: records" "$(behind "$gone" "$new")" records
 API=fail;     check "depth-1, the API fails, HEAD is the branch's tip: records" "$(behind "$old" "$new")" records
 API=fail;     check "depth-1, the API fails, HEAD isn't the tip: records nothing" "$(behind "$new" "$old")" behind
 exit $fails
