@@ -61,6 +61,9 @@ refusals (a shard missing or not listed, shards that disagree, another commit, a
 file and makes no request; on, a collector that is down, slow or refusing, a missing token, bad
 arguments or a hanging GitHub API end in a warning and exit 0, in bounded time.
 
+`dev/bounded-test.sh` checks the selection's time limit (`bounded()` in `scripts/run.sh`) on real commands, with GNU
+`timeout` and with perl's alarm (macOS).
+
 `dev/tidy-test.sh` checks which graph cache entries `scripts/tidy.sh` deletes, against a stubbed
 cache API: only the ones saved before the run's own, so two overlapping runs never leave none.
 

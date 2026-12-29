@@ -4,6 +4,12 @@
 # delete each other's, and leave none. Needs `actions: write`; without it, entries expire after 7
 # days unused.
 set -euo pipefail
+# Deleting every entry (no KEEP) is for a pull request's own ref only, never a branch's: on
+# pull_request_target, github.ref is the base branch, and this deleted the default branch's graph.
+if [ -z "${KEEP:-}" ] && [[ "$REF" != refs/pull/* ]]; then
+  echo "::notice::Not deleting the graph entries of $REF: only a pull request's own are deleted when it closes."
+  exit 0
+fi
 api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/caches"
 hdr=(-H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json")
 ids=$(curl -fsS -G "${hdr[@]}" "$api" --data-urlencode "key=$PREFIX" --data-urlencode "ref=$REF" \

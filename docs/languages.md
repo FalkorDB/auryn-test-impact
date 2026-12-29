@@ -105,7 +105,12 @@ The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--
           else
             MVN=mvn; [ -f mvnw ] && MVN=./mvnw
             if [ "$ALL" = true ]; then $MVN -B test
-            elif [ -s "$TESTS_FILE" ]; then $MVN -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
+            elif [ -s "$TESTS_FILE" ]; then
+              find . -path '*/target/surefire-reports' -type d -prune -exec rm -rf {} +   # (only this run's count)
+              $MVN -B test -Dtest="$(ids maven)" -Dsurefire.failIfNoSpecifiedTests=false
+              # (a module without the selected tests passes; none of them run anywhere is a mismatch, not a pass)
+              find . -path '*/target/surefire-reports/TEST-*.xml' -print -quit | grep -q . ||
+                { echo "::error::None of the selected tests ran: their ids don't match this build."; exit 1; }
             else echo "No tests affected."; fi
           fi
 ```

@@ -9,7 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 . "$here/../scripts/shard.sh"
 # shellcheck source=scripts/report.sh
 . "$here/../scripts/report.sh"   # picked()
-eval "$(sed -n '/^decide() {$/,/^}$/p;/^big() {/,/^}$/p;/^why_all() {/,/^}$/p;/^coverage_holds() {/,/^}$/p' "$here/../scripts/run.sh")"
+eval "$(sed -n '/^decide() {$/,/^}$/p;/^big() {/,/^}$/p;/^why_all() {/,/^}$/p;/^coverage_holds() {/,/^}$/p;/^timed_out() {/p' "$here/../scripts/run.sh")"
 type decide >/dev/null 2>&1 || { echo "FAIL: decide() not found in run.sh"; exit 1; }
 fails=0
 check() {  # name, then a command that must succeed
@@ -38,6 +38,7 @@ fetch() { [ "$1" != gone ]; }
 fetch_covered() { :; }
 git() { echo head1; }   # git rev-parse HEAD
 auryn() { echo "$SEL"; }
+bounded() { "$@"; }   # (the time limit: below)
 EVENT=push SEL='{"tests": {"t/a.py::test_1": [], "t/b.py::test_2": []}, "run_all": [], "known_tests": 40, "diffed_from": "cov0"}'
 decide g prev0
 check "incremental: no reason to record everything" test -z "$why"
@@ -50,6 +51,9 @@ EVENT=push decide g "";          check "no graph yet: full"     test "$why" = "a
 decide g gone;                   check "its commit gone: full"  test "$why" = "a new graph"
 SEL='{"tests": {}, "run_all": ["pyproject.toml"], "known_tests": 40}'; decide g prev0
 check "a build file changed: full" test "$why" = "pyproject.toml changed"
+bounded() { return 124; }; decide g prev0
+check "the selection timed out: full" has "$why" "the test selection took longer than"
+bounded() { "$@"; }
 # full-recording: code -- a push whose whole-suite files are no code keeps the other tests' coverage
 SEL='{"tests": {"t/a.py::test_1": []}, "run_all": [".github/workflows/ci.yml", "uv.lock"], "run_all_code": [], "run_all_rest": {"selected_tests": 1, "time": {"timed_tests": 40, "all_s": 400, "selected_timed": 1, "selected_s": 5}}, "known_tests": 40, "selected_tests": 40, "diffed_from": "cov0"}'
 decide g prev0; check "no code, full-recording any (the default): full" test "$why" = ".github/workflows/ci.yml, uv.lock changed"
