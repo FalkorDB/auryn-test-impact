@@ -621,7 +621,9 @@ def run_jobs(token: str, deadline: float) -> list[dict]:
     if not (repo and run):
         raise RuntimeError("not a GitHub Actions run")
     jobs, page = [], 1
-    while len(jobs) < MAX_JOBS:
+    while True:
+        if len(jobs) >= MAX_JOBS:   # never a part of the run: the timings would be wrong
+            raise ValueError(f"over {MAX_JOBS} jobs")
         left = deadline - time.monotonic()
         if left <= 0.05:
             raise TimeoutError("out of time listing the run's jobs")
@@ -635,7 +637,6 @@ def run_jobs(token: str, deadline: float) -> list[dict]:
         if not d.get("jobs") or len(jobs) >= d.get("total_count", 0):
             return jobs
         page += 1
-    return jobs
 
 
 def self_job(jobs: list[dict]) -> dict | None:
@@ -647,27 +648,29 @@ def self_job(jobs: list[dict]) -> dict | None:
         hit = [j for j in jobs if str(j.get("id")) == cid]
         return hit[0] if hit else None
     me = os.environ.get("RUNNER_NAME")
-    hit = [j for j in jobs if me and j.get("status") != "completed" and j.get("runner_name") == me]
+    hit = [j for j in jobs if me and j.get("status") == "in_progress" and j.get("runner_name") == me]
     return hit[0] if len(hit) == 1 else None
 
 
 def jobs_event(jobs: list[dict], args, now: float | None = None) -> dict | None:
     """The test jobs (names matching --test-jobs; empty: every job but this one) and their times.
-    A job still running is marked `running`; this job (the one reporting) also gets its time so far."""
+    A job not finished is sent without an end: `running` when it has started (this job, the one
+    reporting, also gets its time so far), not running while queued or waiting."""
     now = time.time() if now is None else now
     pattern = args.test_jobs or ""
     me = self_job(jobs)
     out = []
     for j in jobs:
-        running = j.get("status") != "completed"
+        done = j.get("status") == "completed"
+        running = j.get("status") == "in_progress"
         mine = me is not None and j is me
         if pattern and not re.search(pattern, j.get("name") or ""):
             continue
         if not pattern and mine:
             continue
         rec = {**job_shape(j.get("name") or ""), "running": running, "self": mine,
-               "started_at": j.get("started_at"), "completed_at": None if running else j.get("completed_at"),
-               "conclusion": None if running else j.get("conclusion"), "labels": (j.get("labels") or [])[:20]}
+               "started_at": j.get("started_at"), "completed_at": j.get("completed_at") if done else None,
+               "conclusion": j.get("conclusion") if done else None, "labels": (j.get("labels") or [])[:20]}
         if running and j.get("started_at"):
             start = datetime.fromisoformat(j["started_at"].replace("Z", "+00:00")).timestamp()
             rec["elapsed_s"] = round(max(0.0, now - start), 1)

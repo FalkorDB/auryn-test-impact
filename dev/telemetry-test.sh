@@ -51,8 +51,10 @@ class H(http.server.BaseHTTPRequestHandler):
                     {"id": 42, "name": "run-tests-tests/unit/test_y.py", "status": "completed", "conclusion": "success",
                      "started_at": "2026-12-29T10:01:00Z", "completed_at": "2026-12-29T10:02:00Z"},
                     {"id": 43, "name": "report", "status": "in_progress", "conclusion": None,
-                     "started_at": "2026-12-29T10:06:00Z", "completed_at": None, "runner_name": "me"}]
-            return self.answer(200, {"total_count": 6, "jobs": jobs})
+                     "started_at": "2026-12-29T10:06:00Z", "completed_at": None, "runner_name": "me"},
+                    {"id": 44, "name": "flow-queued (1)", "status": "queued", "conclusion": None,
+                     "started_at": None, "completed_at": None}]
+            return self.answer(200, {"total_count": 7, "jobs": jobs})
         return self.answer(200, {})
     do_GET = do_POST = handle_one
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -219,6 +221,7 @@ has "  ... whose family is sent empty" "$out" '"family": ""'
 check "  ... the reporting job by its check run id, only it" "$(grep -c '"self": true' <<<"$out")" 1
 hasnt "  ... only the test jobs" "$out" '"family": "lint"'
 has "  ... a job still running is marked" "$out" '"running": true'
+check "  ... a queued job is sent unfinished, not running" "$(python3 -c 'import json,sys; t=sys.stdin.read(); b=json.loads(t[t.index("{"):t.rindex("}")+1]); print([ (j["running"], j["completed_at"]) for j in b["events"][0]["jobs"] if j["family"]=="flow-queued"])' <<<"$out")" "[(False, None)]"
 has "  ... the reporting job: its time so far" "$out" '"self": true'
 has "  ... exit 0" "$out" "exit=0"
 reset
