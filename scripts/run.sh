@@ -273,7 +273,7 @@ coverage_ancestor() {
      GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$at" "$base" 2>/dev/null; then
     return 0
   fi
-  status=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+  status=$(curl -fsS --connect-timeout 10 --max-time 60 -H "Authorization: Bearer $TOKEN" \
     "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$at...$base" 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true)
   case "$status" in identical|ahead) return 0 ;; esac
   echo "The graph's coverage is of $at, which isn't known to be $base or before it (${status:-the compare API failed}): Auryn counts it as newer than the code under test." >&2
