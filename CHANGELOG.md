@@ -11,6 +11,17 @@ This file lists what is merged and not yet released.
   reads each finished test job's log and sends the count its test runners' summary lines give
   (`tests_ran`, a number only), so the collector can tell such a run from a slow selection. Nothing
   to configure: it uses the `actions: read` the job times already need.
+- **A selection of only new tests is never "everything saved".** A selected test the recording
+  never timed (a new one) was left out of `tests_selected`, so a pull request selecting only new
+  tests sent 0 tests and a recorded time of 0, which the dashboard read as 100% saved. Such tests
+  now count as selected (and known); when every selected test is untimed, the selection's time is
+  sent as unknown.
+- **Why the whole suite ran, said precisely.** A graph that couldn't be loaded, a graph whose
+  commit is gone or unknown, and a selection that timed out each sent `no_recording`; they now send
+  `graph_unloadable`, `graph_commit_gone`, `graph_commit_unknown` and `selection_timeout`.
+- **A re-run of an older push no longer runs the post-merge check again.** It moved "last checked"
+  back and checked the pull requests merged since a second time. The check now runs only past the
+  last checked commit, and its state is saved only when the check moved it.
 - **A cached graph that can't be loaded no longer sticks.** When the embedded FalkorDB refused the
   restored graph (one a newer FalkorDB saved, read after an `auryn-version` pin or a downgrade; a
   truncated save), every push failed before saving and the next one restored the same entry, which

@@ -62,7 +62,8 @@ AGENT_BRANCHES = ("copilot/", "codex/", "claude/", "cursor/", "devin/", "jules/"
 BOT_LOGINS = {"dependabot[bot]", "renovate[bot]", "pre-commit-ci[bot]", "github-actions[bot]"}
 
 RUN_ALL_REASONS = ("build_file", "shared_code", "reach_threshold", "no_recording", "list_too_long",
-                   "full_recording", "workflow_rule")
+                   "full_recording", "workflow_rule", "graph_unloadable", "graph_commit_gone",
+                   "graph_commit_unknown", "selection_timeout")
 
 
 def log(msg: str):
@@ -196,6 +197,10 @@ def selection_event(sel: dict | None, args) -> dict:
     est_sel = t.get("selected_s")
     if est_sel is None and durations and tests:
         est_sel = sum(v for k, v in durations.items() if k in tests)
+    if not run_all and picked and not t.get("selected_timed"):
+        # every selected test is one the recording never timed: the selection's time is unknown, and a
+        # recorded time of 0 would read as everything saved
+        est_full = est_sel = None
     reason = args.reason_kind if run_all else None
     if run_all and reason not in RUN_ALL_REASONS:
         reason = classify_reason(sel)
@@ -232,10 +237,23 @@ def scoped_counts(sel: dict, t: dict) -> tuple[int | None, int | None, str | Non
         picked = len(sel.get("tests") or {})
     timed, chosen = t.get("timed_tests"), t.get("selected_timed")
     if isinstance(timed, int) and isinstance(chosen, int) and timed > 0:
-        return timed, chosen, "recorded"
+        # a selected test the recording never timed (a new test, say) still runs: its time is unknown,
+        # never zero, and it counts as selected (and known) all the same
+        new = untimed_selected(sel) or 0   # without durations (an older Auryn) they can't be told apart
+        return timed + new, chosen + new, "recorded"
     if not sel:
         return None, None, None
     return None, picked, "unscoped"
+
+
+def untimed_selected(sel: dict) -> int | None:
+    """How many selected tests the recording never timed (whole tests, as `durations` keys them; a test
+    file selected as a whole and timed covers its tests). None without `durations` (Auryn < 1.9.3)."""
+    durations = sel.get("durations")
+    if not isinstance(durations, dict) or sel.get("run_all"):
+        return None if not isinstance(durations, dict) else 0
+    bare = {re.sub(r"\[.*$", "", k) for k in (sel.get("tests") or {})}
+    return sum(1 for b in bare if b not in durations and b.split("::", 1)[0] not in durations)
 
 
 def classify_reason(sel: dict) -> str | None:
@@ -1204,6 +1222,19 @@ def report_jobs(a) -> dict | None:
     return ev
 
 
+def newer_than(last: str | None, head: str) -> bool:
+    """Whether HEAD comes after the last checked commit (none yet: it does). Not when it is that commit
+    or one before it (a re-run of an older push), nor when git can't tell (a history a force-push
+    replaced, a commit not fetched): only a run past the checkpoint moves it."""
+    if not last:
+        return True
+    git = lambda *a: subprocess.run(["git", *a], capture_output=True, text=True, timeout=30)  # noqa: E731
+    h, l_ = git("rev-parse", head).stdout.strip(), git("rev-parse", last).stdout.strip()
+    if not h or not l_ or h == l_:
+        return False
+    return git("merge-base", "--is-ancestor", l_, h).returncode == 0
+
+
 def check(a) -> dict | None:
     cases = junit_cases(a.junit, a.runner)
     ran = sum(not c["skipped"] for c in cases)
@@ -1216,6 +1247,11 @@ def check(a) -> dict | None:
     state = _load_json(a.state) or {}
     repo, token = os.environ.get("GITHUB_REPOSITORY", ""), os.environ.get("GITHUB_TOKEN", "")
     head = os.environ.get("GITHUB_SHA") or "HEAD"
+    if not newer_than(state.get("last_checked"), head):
+        # a re-run of an older push (or of this one): checking it again would move "last checked"
+        # back and check the pull requests merged since a second time
+        log(f"{head} is not past the last checked commit {state.get('last_checked')}: no check")
+        return None
     prs = _load_json(a.prs) if a.prs else merged_prs(state.get("last_checked"), head, token, repo)
     if a.selections_dir:
         have = load_selections_dir(a.selections_dir)

@@ -180,6 +180,29 @@ echo '{"tests": {"t::a": [], "t::b": []}, "known_tests": 3729, "selected_tests":
 check "scope: no timed tests (Auryn < 1.9.3): unscoped, no total" "$(payload "$work/sel-old.json" --run-all false)" "unscoped None 291 None None"
 check "scope: unscoped run-all: no counts" "$(payload "$work/sel-old.json" --run-all true)" "unscoped None None None None"
 check "scope: no selection at all (no recording): nothing" "$(payload /nonexistent --run-all true)" "None None None None None"
+# a selected test the recording never timed (a new test) is selected all the same, its time unknown
+echo '{"tests": {"t.py::new_one": []}, "known_tests": 8, "selected_tests": 1, "durations": {},
+  "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 0, "selected_s": 0}}' > "$work/sel-new.json"
+check "scope: only untimed tests selected: 1 of 8, time unknown (never 100% saved)" \
+  "$(payload "$work/sel-new.json" --run-all false)" "recorded 8 1 None None"
+echo '{"tests": {"t.py::old[1]": [], "t.py::old[2]": [], "t.py::new_one": []}, "known_tests": 8, "selected_tests": 3,
+  "durations": {"t.py::old": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-mix.json"
+check "scope: a timed test (two cases) and a new one: 2 of 8" "$(payload "$work/sel-mix.json" --run-all false)" "recorded 8 2 70 5"
+
+# ---- the post-merge check moves on only from a run past its last checked commit (a re-run of an
+# older push neither checks again nor moves "last checked" back)
+g="$work/hist"; mkdir -p "$g"
+git -C "$g" init -q && git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+c1=$(git -C "$g" rev-parse HEAD)
+git -C "$g" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two; c2=$(git -C "$g" rev-parse HEAD)
+newer() { (cd "$g" && python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import telemetry as t; print(t.newer_than(sys.argv[2] or None, sys.argv[3]))' "$here/../scripts" "$1" "$2"); }
+check "check: a newer push moves on" "$(newer "$c1" "$c2")" True
+check "check: a re-run of an older push doesn't" "$(newer "$c2" "$c1")" False
+check "check: the same commit again doesn't" "$(newer "$c2" "$c2")" False
+check "check: no checkpoint yet: it does" "$(newer "" "$c1")" True
+check "check: an unknown checkpoint (a replaced history): it doesn't" "$(newer 0123456789abcdef0123456789abcdef01234567 "$c2")" False
+check "report/action.yml: the check's state saved only when the check moved it" \
+  "$(grep -cF "if: steps.check.outputs.updated == 'true'" "$here/../report/action.yml")" 1
 
 # ---- failures: a warning and exit 0, in bounded time
 dead=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')

@@ -62,6 +62,7 @@ runs:
         key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         restore-keys: auryn-tia-check-
     - name: Post-merge safety check
+      id: check
       if: steps.state.outcome == 'success'
       continue-on-error: true
       shell: bash
@@ -76,13 +77,17 @@ runs:
         RUNNER: ${{ inputs.runner }}
       run: |
         mkdir -p "$RUNNER_TEMP/auryn-tia-check"
+        state="$RUNNER_TEMP/auryn-tia-check/state.json"
+        before=$(cksum < "$state" 2>/dev/null || true)
         known=$(cat "$RUNNER_TEMP/auryn-telemetry-known" 2>/dev/null || echo 0)
         python3 "$GITHUB_ACTION_PATH/../scripts/telemetry.py" check --junit "$JUNIT" \
           --known-tests "$known" --runner "$RUNNER" \
-          --state "$RUNNER_TEMP/auryn-tia-check/state.json" \
+          --state "$state" \
           || echo "::warning title=Auryn telemetry::the post-merge check was skipped; CI is unaffected."
+        # saved only when this check moved it on: a re-run of an older push leaves the newer state alone
+        if [ -f "$state" ] && [ "$(cksum < "$state")" != "$before" ]; then echo "updated=true" >> "$GITHUB_OUTPUT"; fi
     - name: Save the check's state
-      if: steps.state.outcome == 'success'
+      if: steps.check.outputs.updated == 'true'
       continue-on-error: true
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
