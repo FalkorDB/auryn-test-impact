@@ -255,7 +255,10 @@ def untimed_selected(sel: dict) -> int | None:
         return None if not isinstance(durations, dict) else 0
     # a test case's parameters ("t.py::name[1]") are one test; a path's own brackets ("app/[id]/x.ts")
     # are not parameters, so only the last "::" part loses them
-    bare = {k if "::" not in k else re.sub(r"\[.*$", "", k) for k in (sel.get("tests") or {})}
+    bare = set()
+    for k in sel.get("tests") or {}:
+        path, sep, name = k.rpartition("::")
+        bare.add(f"{path}::{re.sub(r'[[].*$', '', name)}" if sep else k)
     return sum(1 for b in bare if b not in durations and b.split("::", 1)[0] not in durations)
 
 
