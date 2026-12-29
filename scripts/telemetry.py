@@ -596,22 +596,18 @@ def tests_event(cases: list[dict], args) -> dict:
 ARCH = re.compile(r"\b(amd64|arm64|x86_64|aarch64)\b")
 
 
-SAFE_FAMILY = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
-
-
-def job_shape(name: str) -> dict:
-    """What the collector needs of a job's name, and no more: its family (its own name, after any
-    reusable-workflow prefix, up to the first space: `run-tests`), how it splits the tests (`file`: one
-    job per test file; `shard`: "shard 2/4" or a matrix index "(2)"; else `single`), and its architecture.
-    Never the rest of the name (a test file, matrix values). A family that could hold a path or a value
-    (a slash, a dot, a digit run, anything but letters, digits, - and _) is sent empty."""
+def job_shape(name: str, pattern: str = "") -> dict:
+    """What the collector needs of a job's name, and no more. Its family: the text your --test-jobs
+    pattern matched (after any reusable-workflow prefix, up to the first space: `run-tests`), never
+    the rest of the name; with no pattern, none. How it splits the tests (`file`: one job per test
+    file; `shard`: "shard 2/4" or a matrix index "(2)"; else `single`) and its architecture, from the
+    job's own name (not the calling workflow's)."""
     own = name.split(" / ")[-1]
-    kind = ("file" if re.search(r"\btests?/\S", name) or re.search(r"\.(py|rs|go|js|ts|java|rb|cs)\b", name)
-            else "shard" if re.search(r"\bshard \d+/\d+", name) or re.search(r" \(\d+\)$", name) else "single")
-    arch = ARCH.findall(name)
-    family = own.split(" ")[0]
-    if not SAFE_FAMILY.match(family) or re.search(r"\d{2,}", family):
-        family = ""
+    kind = ("file" if re.search(r"\btests?/\S", own) or re.search(r"\.(py|rs|go|js|ts|java|rb|cs)\b", own)
+            else "shard" if re.search(r"\bshard \d+/\d+", own) or re.search(r" \(\d+\)$", own) else "single")
+    arch = ARCH.findall(own)
+    m = re.search(pattern, name) if pattern else None
+    family = m.group(0).split(" / ")[-1].split(" ")[0][:64] if m else ""
     return {"family": family, "kind": kind, "arch": arch[0] if arch else ""}
 
 
@@ -668,7 +664,7 @@ def jobs_event(jobs: list[dict], args, now: float | None = None) -> dict | None:
             continue
         if not pattern and mine:
             continue
-        rec = {**job_shape(j.get("name") or ""), "running": running, "self": mine,
+        rec = {**job_shape(j.get("name") or "", pattern), "running": running, "self": mine,
                "started_at": j.get("started_at"), "completed_at": j.get("completed_at") if done else None,
                "conclusion": j.get("conclusion") if done else None, "labels": (j.get("labels") or [])[:20]}
         if running and j.get("started_at"):

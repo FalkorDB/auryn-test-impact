@@ -5,7 +5,7 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
-- **Telemetry: the run's job times (schema 2).** At `dashboard`, the `report` step can run in a job after the test jobs and send the run attempt's test-job times from GitHub's API (new inputs `test-jobs` and `job-times`; `junit` is now optional). The dashboard measures each run's time saved from them as runs finish. Needs `actions: read`; without it, or if the API fails, nothing is sent and the run is unaffected. Sent per job: its family (the job's own name up to the first space), split, architecture, conclusion, times and runner labels; never a test file. See [Telemetry](docs/telemetry.md#job-times-the-time-saved-measured).
+- **Telemetry: the run's job times (schema 2).** At `dashboard`, the `report` step can run in a job after the test jobs and send the run attempt's test-job times from GitHub's API (new inputs `test-jobs` and `job-times`; `junit` is now optional). The dashboard measures each run's time saved from them as runs finish. Needs `actions: read`; without it, or if the API fails, nothing is sent and the run is unaffected. Sent per job: its family (the part of its name the `test-jobs` pattern matched), split, architecture, conclusion, times and runner labels; never a test file. See [Telemetry](docs/telemetry.md#job-times-the-time-saved-measured).
 
 ## v1.15.1
 

@@ -96,8 +96,9 @@ test, minus this run's. Run it in a job that needs every test job, so their time
 ```
 
 It lists the run attempt's jobs from GitHub's API (`actions: read`, the default for most workflows'
-token) and sends, per test job: its family (the job's own name up to the first space: `run-tests`,
-never a test file or matrix values), how it splits the tests (one job per test file, shards, or a
+token) and sends, per test job: its family (the part of its name your `test-jobs` pattern matched,
+up to the first space: `run-tests`; none without a pattern; never the rest of the name, such as a
+test file or matrix values), how it splits the tests (one job per test file, shards, or a
 single job), its architecture, conclusion, start and end times, and runner labels. A job still
 running is marked as such; the reporting job sends its time so far. Without the permission, or if
 the API fails, no job times are sent and the run is unaffected: the dashboard estimates that run's

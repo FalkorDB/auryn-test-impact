@@ -53,8 +53,11 @@ class H(http.server.BaseHTTPRequestHandler):
                     {"id": 43, "name": "report", "status": "in_progress", "conclusion": None,
                      "started_at": "2026-12-29T10:06:00Z", "completed_at": None, "runner_name": "me"},
                     {"id": 44, "name": "flow-queued (1)", "status": "queued", "conclusion": None,
-                     "started_at": None, "completed_at": None}]
-            return self.answer(200, {"total_count": 7, "jobs": jobs})
+                     "started_at": None, "completed_at": None},
+                    {"id": 45, "name": "ci (amd64) / run-tests-checkout (arm64)", "status": "completed",
+                     "conclusion": "success", "started_at": "2026-12-29T10:01:00Z",
+                     "completed_at": "2026-12-29T10:02:00Z"}]
+            return self.answer(200, {"total_count": 8, "jobs": jobs})
         return self.answer(200, {})
     do_GET = do_POST = handle_one
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -207,7 +210,7 @@ has "  ... exit 0" "$out" "exit=0"
 # ---- the run's job times (schema 2): GitHub's jobs API, every page, at dashboard only
 reset
 export GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=2 RUNNER_NAME=me JOB_CHECK_RUN_ID=43
-out=$(GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs --test-jobs 'run-tests|flow|report')
+out=$(GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs --test-jobs 'run-tests|flow[-a-z]*|report')
 has "jobs: the attempt's jobs, every page" "$(cat "$work/requests")" "GET /repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100&page=2"
 has "  ... sent" "$out" "sent 1 event(s)"
 body=$(cat "$work/requests.body" 2>/dev/null)
@@ -217,7 +220,10 @@ has "  ... a matrix index is a shard" "$out" '"kind": "shard"'
 has "  ... one job per test file, its architecture" "$out" '"arch": "arm64"'
 hasnt "  ... never the test file" "$out" "test_x.py"
 hasnt "  ... nor a path inside a job's own name" "$out" "test_y"
-has "  ... whose family is sent empty" "$out" '"family": ""'
+hasnt "  ... nor a matrix value before the first space" "$out" "checkout"
+has "  ... the family is what the pattern matched" "$out" '"family": "flow-queued"'
+has "  ... the architecture is the job's own, not its caller's" "$out" '"arch": "arm64"'
+hasnt "  ... never the caller's" "$out" '"arch": "amd64"'
 check "  ... the reporting job by its check run id, only it" "$(grep -c '"self": true' <<<"$out")" 1
 hasnt "  ... only the test jobs" "$out" '"family": "lint"'
 has "  ... a job still running is marked" "$out" '"running": true'
@@ -245,6 +251,7 @@ reset
 out=$(JOB_CHECK_RUN_ID="" GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs)
 hasnt "jobs: an ambiguous runner name marks no job as this one" "$out" '"self": true'
 has "  ... and leaves out none (empty --test-jobs: every job)" "$out" '"elapsed_s"'
+hasnt "  ... with no pattern, no family at all" "$out" '"family": "run-tests"'
 unset GITHUB_RUN_ID GITHUB_RUN_ATTEMPT RUNNER_NAME JOB_CHECK_RUN_ID
 
 # ---- the action's own steps: every telemetry step runs only at counts or dashboard
