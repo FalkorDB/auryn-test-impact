@@ -105,10 +105,14 @@ narrows what they collect.
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
 longer than your usual suite (add `pytest-xdist` to the install and it uses every core). It happens once:
 later pushes record only what they change. A push that changes a file needing the whole suite (a
-lockfile, a build file, a CI workflow) records every test again; with `full-recording: code`, only one that changes
+lockfile, a build file) records every test again; with `full-recording: code`, only one that changes
 such code (code run once per process, a build-time generator) does, and the scheduled run records
-every test as the backstop. A change to a CI workflow file (`.github/workflows/`, `.github/actions/`)
-runs the whole suite (Auryn 1.15.4+; before it, such a change selected only the tests naming the file).
+every test as the backstop. A change to a CI workflow file (`.github/workflows/`, `.github/actions/`,
+or a GitLab, CircleCI, Azure Pipelines, Buildkite, Travis, AppVeyor, Bitbucket, Drone, Cirrus,
+Tekton or Woodpecker config, a `Jenkinsfile`) runs the whole suite on a pull request ("a CI workflow:
+it can change the environment the tests run in"; Auryn 1.15.4+). On a push it re-records every test
+with `full-recording: any`, but not with `code`: CI files aren't code. Dependabot's, Codecov's or
+the labeler's config, `CODEOWNERS` and templates still select only the tests naming them.
 
 **3. Open a pull request.** Only the affected tests run, and the pull request gets one short
 comment, updated on each push:
