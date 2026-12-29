@@ -96,8 +96,10 @@ A small pytest plugin the action writes (`auryn_select`, standard library only, 
 makes pytest collect only the selected test files and run only the selected tests. A test module
 skipped at import in this job (`pytest.importorskip` of an optional dependency it lacks) is reported
 as skipped; given the test ids themselves, pytest would stop with "found no collectors". When every
-selected test is deselected or skipped here, the plugin turns pytest's exit code 5 into 0; an import
-error or a failing test still fails the job. Keep your usual pytest options and paths: the plugin
+selected test is skipped here, the plugin turns pytest's exit code 5 into 0; an import error or a
+failing test still fails the job. Ids that don't fit the job's checkout never pass with nothing run
+(Auryn 1.15.4+): when none of the selected paths exists (a container built from a subfolder), every
+test runs. Keep your usual pytest options and paths: the plugin
 narrows what they collect.
 
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
@@ -421,7 +423,7 @@ With `dashboard`, the `report` step can also send the run's job times from a job
 | `run-all` | `true` when the change needs the whole suite |
 | `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected or `run-all` is `true` |
 | `tests` | The same ids, space-separated (a long list doesn't fit an environment variable: use `tests-file`) |
-| `pytest-plugin-dir` | A folder with a pytest plugin, `auryn_select.py` (standard library only, pytest 7+), and the selection: with `PYTHONPATH=<folder> pytest -p auryn_select`, pytest collects only the selected test files and runs only the selected tests. A module skipped at import in the job is reported as skipped, and exit code 5 (every selected test deselected or skipped) becomes 0. Empty when `run-all` is `true`, and before Auryn 1.9.7: run every test then |
+| `pytest-plugin-dir` | A folder with a pytest plugin, `auryn_select.py` (standard library only, pytest 7+), and the selection: with `PYTHONPATH=<folder> pytest -p auryn_select`, pytest collects only the selected test files and runs only the selected tests. A module skipped at import in the job is reported as skipped, and exit code 5 (every selected test skipped) becomes 0; with Auryn 1.15.4+, ids that don't fit the checkout run every test instead. Empty when `run-all` is `true`, and before Auryn 1.9.7: run every test then |
 | `test-files-file` | The selection's Python test files, one per line (to split a run by file, for example) |
 | `durations-file` | A JSON file of `{test id: seconds}`: the time the coverage recording measured for each selected test (every timed test when Auryn needs the whole suite; when `run-all-above` or the size limit turns a large selection into a whole-suite run, the selected tests only, so size the rest with a typical time). Tests never timed are absent. Use it to split a run across machines by time, or to decide whether extra machines are worth their startup (Auryn 1.9.3+) |
 | `run-all-files` | The changed files that need the whole suite, when that is why `run-all` is `true` (a lockfile, a build file) |
