@@ -5,6 +5,11 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **A cancelled job sends no tests event.** The report step runs with `if: always()`, so a job
+  cancelled before its tests (a new push, a manual cancel) sent a tests event saying 0 tests run,
+  which read as a run of nothing. It now sends no tests event and runs no post-merge check when the
+  job was cancelled, and the emitter sends no tests event when no JUnit file matches `junit`.
+
 ## v1.16.1
 
 - **A closed pull request never deletes the default branch's graph.** On `pull_request_target`,
