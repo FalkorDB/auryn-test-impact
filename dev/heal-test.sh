@@ -9,7 +9,7 @@
 # A fake `auryn` and GitHub compare API; no network.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-for f in load_cached behind_graph decide; do
+for f in load_cached behind_graph at_tip decide; do
   eval "$(awk -v f="$f() {" 'index($0, f) == 1 {on=1} on {print} on && $0 == "}" {exit}' "$here/../scripts/run.sh")"
   type "$f" >/dev/null 2>&1 || { echo "FAIL: $f() not found in run.sh"; exit 1; }
 done
@@ -81,4 +81,10 @@ API=fail;     check "the graph's commit can't be fetched, the API fails, HEAD is
 API=fail;     check "the graph's commit can't be fetched, the API fails, HEAD is the tip: records" "$(behind "$gone" "$new")" records
 API=fail;     check "depth-1, the API fails, HEAD is the branch's tip: records" "$(behind "$old" "$new")" records
 API=fail;     check "depth-1, the API fails, HEAD isn't the tip: records nothing" "$(behind "$new" "$old")" behind
+# the push path's guard for a graph that couldn't be loaded (its commit unknown): only the tip records
+guard=$(awk '/^    if \{ \$unloadable && ! at_tip; \} \|\| behind_graph/ {print "found"}' "$here/../scripts/run.sh")
+check "the push path guards an unloadable graph with the tip" "$guard" found
+API=fail; unloadable=true
+git checkout -q --detach "$old"; check "an unloadable graph, HEAD isn't the tip: records nothing" "$(at_tip && echo records || echo skip)" skip
+git checkout -q --detach "$new"; check "an unloadable graph, HEAD is the tip: records" "$(at_tip && echo records || echo skip)" records
 exit $fails

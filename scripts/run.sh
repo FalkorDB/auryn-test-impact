@@ -305,10 +305,13 @@ behind_graph() {
     behind) return 0 ;;  # HEAD is a commit before the graph's
     ahead) return 1 ;;   # after it: the sync moves the graph on
   esac
-  tip=$(git ls-remote origin "refs/heads/$DEFAULT_BRANCH" 2>/dev/null | cut -f1 || true)
-  [ -n "$tip" ] && [ "$tip" = "$head" ] && return 1
+  at_tip && return 1
   echo "Can't tell whether $head comes after the graph's commit $at (${status:-the compare API failed}), and it isn't $DEFAULT_BRANCH's tip." >&2
   return 0
+}
+at_tip() {  # HEAD is the default branch's tip now
+  local tip; tip=$(git ls-remote origin "refs/heads/$DEFAULT_BRANCH" 2>/dev/null | cut -f1 || true)
+  [ -n "$tip" ] && [ "$tip" = "$(git rev-parse HEAD)" ]
 }
 
 # Coverage on the default branch: which tests to record. $1 = the graph, $2 = the commit it was at
@@ -451,9 +454,11 @@ case "$EVENT:$EVENT_ACTION" in
     fi
     out graph "$main_graph"
     graph_at=$(synced "$main_graph")
-    if behind_graph "$graph_at"; then
-      echo "::notice title=Auryn test impact::$GITHUB_SHA is older than the commit $DEFAULT_BRANCH's graph is at ($graph_at): a re-run of an older push? Its coverage isn't recorded, so the graph doesn't move back; run every test as usual."
-      printf '### Auryn test impact\nNothing recorded: %s is older than the commit the graph is at (%s), which keeps its coverage.\n' "$GITHUB_SHA" "$graph_at" >> "$GITHUB_STEP_SUMMARY"
+    # (a graph that couldn't be loaded: its commit is unknown, and only the tip may replace it -- an
+    # older push re-run, whose Auryn can't read the newer graph, would otherwise save an older one)
+    if { $unloadable && ! at_tip; } || behind_graph "$graph_at"; then
+      echo "::notice title=Auryn test impact::$GITHUB_SHA may be older than the commit $DEFAULT_BRANCH's graph is at (${graph_at:-unknown: it couldn't be loaded}): a re-run of an older push? Its coverage isn't recorded, so the graph doesn't move back; run every test as usual."
+      printf '### Auryn test impact\nNothing recorded: %s may be older than the commit the graph is at (%s), which keeps its coverage.\n' "$GITHUB_SHA" "${graph_at:-unknown}" >> "$GITHUB_STEP_SUMMARY"
       out run-all true
       exit 0
     fi
