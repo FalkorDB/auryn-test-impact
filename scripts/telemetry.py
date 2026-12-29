@@ -614,6 +614,98 @@ def job_shape(name: str, pattern: str = "") -> dict:
     return {"family": family, "kind": kind, "arch": arch[0] if arch else ""}
 
 
+# ---- what a test job ran, from its log: the test runners' own summary lines, counted (never a name)
+LOGS_BUDGET_S = 30.0         # reading the test jobs' logs, all of them (a job past it gets no count)
+MAX_LOGS = 300               # logs read at most (one job per test file runs: the rest get no count)
+MAX_LOG_BYTES = 32 << 20     # one job's log read at most; a longer one gets no count
+STAMP = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+# pytest's summary line: "== 3 failed, 19 passed, 2 skipped, 5 deselected, 1 warning in 12.34s (0:00:12) =="
+PYTEST = re.compile(r"^=*\s*((?:\d+ [a-z]+(?:, )?)+) in \d+(?:\.\d+)?s(?: \([\d:.]+\))?\s*=*$")
+PYTEST_RAN = {"passed", "failed", "skipped", "xfailed", "xpassed", "error", "errors"}
+PYTEST_NONE = re.compile(r"^=*\s*no tests ran in \d+(?:\.\d+)?s\s*=*$")
+LIBTEST = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;")
+JEST = re.compile(r"^Tests:\s+.*?(\d+) total$")
+VITEST = re.compile(r"^\s*Tests\s+.*\((\d+)\)$")
+GO = re.compile(r"^\s*--- (?:PASS|FAIL|SKIP): ")
+DOTNET = re.compile(r"(?:Passed|Failed)!\s+-\s+Failed:\s+\d+, Passed:\s+\d+, Skipped:\s+\d+, Total:\s+(\d+)")
+MAVEN = re.compile(r"^\[(?:INFO|ERROR|WARNING)\] Tests run: (\d+), Failures: \d+, Errors: \d+, Skipped: \d+$")
+
+
+def tests_ran(lines) -> int | None:
+    """The tests a job's log says its test runners ran (passed, failed, skipped), summed over every
+    summary line (a job may run the runner several times: once per file, say). None: no summary seen."""
+    total, seen = 0, False
+    for raw in lines:
+        line = ANSI.sub("", STAMP.sub("", raw.rstrip("\r\n")))
+        m = PYTEST.match(line)
+        if m:
+            parts = [p.split(" ", 1) for p in m.group(1).rstrip(", ").split(", ")]
+            if any(w in PYTEST_RAN or w in ("deselected", "warning", "warnings", "rerun") for _, w in parts):
+                total += sum(int(n) for n, w in parts if w in PYTEST_RAN)
+                seen = True
+            continue
+        if PYTEST_NONE.match(line):
+            seen = True
+            continue
+        m = LIBTEST.match(line)
+        if m:
+            total, seen = total + sum(int(x) for x in m.groups()), True
+            continue
+        m = JEST.match(line) or VITEST.match(line) or DOTNET.search(line) or MAVEN.match(line)
+        if m:
+            total, seen = total + int(m.group(1)), True
+            continue
+        if GO.match(line):
+            total, seen = total + 1, True
+    return total if seen else None
+
+
+def job_log_count(job_id, token: str, deadline: float) -> int | None:
+    """tests_ran of one finished job's log (GitHub's API, `actions: read`): None when it can't say."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    left = deadline - time.monotonic()
+    if left <= 0.05 or not repo:
+        return None
+    req = urllib.request.Request(os.environ.get("GITHUB_API_URL", "https://api.github.com")
+                                 + f"/repos/{repo}/actions/jobs/{int(job_id)}/logs",
+                                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.build_opener(_NoAuthRedirect).open(req, timeout=left) as r:
+            parts, size = [], 0
+            while True:
+                if time.monotonic() >= deadline:
+                    return None
+                chunk = r.read(1 << 16)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_LOG_BYTES:
+                    return None
+                parts.append(chunk)
+    except Exception:  # noqa: BLE001 - no count, never an error
+        return None
+    return tests_ran(b"".join(parts).decode("utf-8", "replace").splitlines())
+
+
+def log_counts(jobs: list[dict], pattern: str, token: str, deadline: float) -> dict:
+    """{job id: tests its log says it ran} for the finished test jobs (names matching `pattern`) that
+    ran (not skipped), at most MAX_LOGS, by `deadline`. A job whose log shows no summary is left out."""
+    out, n = {}, 0
+    for j in jobs:
+        if j.get("id") is None or j.get("status") != "completed" or j.get("conclusion") in ("skipped", None):
+            continue
+        if pattern and not re.search(pattern, j.get("name") or ""):
+            continue
+        if n >= MAX_LOGS or time.monotonic() >= deadline:
+            break
+        n += 1
+        c = job_log_count(j.get("id"), token, deadline)
+        if c is not None:
+            out[j.get("id")] = c
+    return out
+
+
 def run_jobs(token: str, deadline: float) -> list[dict]:
     """Every job of this run attempt, all pages (GitHub's API, the job's token with `actions: read`)."""
     repo, run, attempt = (os.environ.get(k, "") for k in ("GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
@@ -651,10 +743,11 @@ def self_job(jobs: list[dict]) -> dict | None:
     return hit[0] if len(hit) == 1 else None
 
 
-def jobs_event(jobs: list[dict], args, now: float | None = None) -> dict | None:
+def jobs_event(jobs: list[dict], args, now: float | None = None, counts: dict | None = None) -> dict | None:
     """The test jobs (names matching --test-jobs; empty: every job but this one) and their times.
     A job not finished is sent without an end: `running` when it has started (this job, the one
-    reporting, also gets its time so far), not running while queued or waiting."""
+    reporting, also gets its time so far), not running while queued or waiting. `counts`: {job id:
+    tests its log says it ran} (log_counts), sent as the job's tests_ran."""
     now = time.time() if now is None else now
     pattern = args.test_jobs or ""
     me = self_job(jobs)
@@ -673,6 +766,8 @@ def jobs_event(jobs: list[dict], args, now: float | None = None) -> dict | None:
         if running and j.get("started_at"):
             start = datetime.fromisoformat(j["started_at"].replace("Z", "+00:00")).timestamp()
             rec["elapsed_s"] = round(max(0.0, now - start), 1)
+        if counts and j.get("id") in counts:
+            rec["tests_ran"] = int(counts[j["id"]])
         out.append(rec)
     if not out:
         return None
@@ -1021,7 +1116,7 @@ def parser() -> argparse.ArgumentParser:
     return ap
 
 
-TIME_LIMITS = {"selection": 15.0, "tests": 30.0, "check": 120.0, "jobs": 20.0}
+TIME_LIMITS = {"selection": 15.0, "tests": 30.0, "check": 120.0, "jobs": 50.0}
 
 
 class _OutOfTime(BaseException):  # not an Exception: no inner `except Exception` may swallow it
@@ -1100,7 +1195,10 @@ def report_jobs(a) -> dict | None:
     except Exception as e:  # noqa: BLE001 - never harm CI
         log(f"could not list the run's jobs ({type(e).__name__}): job times not sent")
         return None
-    ev = jobs_event(jobs, a)
+    # how many tests each finished test job ran, from its log: tells a run of the selection from one
+    # whose workflow ran every test by its own rule (a path rule, say), which its time alone can't
+    counts = {} if not a.test_jobs else log_counts(jobs, a.test_jobs, token, time.monotonic() + LOGS_BUDGET_S)
+    ev = jobs_event(jobs, a, counts=counts)
     if ev is None:
         log("no job matches --test-jobs: job times not sent")
     return ev

@@ -103,7 +103,14 @@ token) and sends, per test job: its family (the part of its name your `test-jobs
 up to the first space or bracket: `run-tests`; never the rest of the name, such as a
 test file or matrix values), how it splits the tests (one job per test file, shards, or a
 single job), its architecture, conclusion, start and end times, and runner labels. A job still
-running is marked as such; the reporting job sends its time so far. Without the permission, or if
+running is marked as such; the reporting job sends its time so far. For each finished test job it
+also reads the job's log (the same permission) and sends how many tests the log says ran
+(`tests_ran`): the sum of the test runners' own summary lines (pytest, cargo/nextest, Jest, Vitest,
+`go test -v`, `dotnet test`, Maven), a number, never a name or a line of the log. That tells a run of
+Auryn's selection from one whose workflow ran every test by its own rule (a path rule on `.github/`,
+say) after the selection was made, which the job times alone can't: such a run counts as a whole
+run, not as a selection slower than the whole suite. Nothing to configure; a log with no summary
+line sends no count. Without the permission, or if
 the API fails, no job times are sent and the run is unaffected: the dashboard estimates that run's
 saving from its tests' recorded times, scaled by what full runs measured, or shows it as unknown.
 Run it on pushes to the default branch too: those runs run every test, so they keep the baseline
@@ -120,7 +127,7 @@ service trusts this repository's tokens, pin its trust policy to the default bra
 ## It never fails or slows a job
 
 - One attempt to send, 2 seconds in all including the token request, no retries; each command stops
-  at a wall-clock limit (15 s; 20 s for the job times; 30 s for the tests event; 120 s for the
+  at a wall-clock limit (15 s; 50 s for the job times, their logs included; 30 s for the tests event; 120 s for the
   post-merge check).
 - A failure (the collector down or refusing, a token request that fails, a bad input) is a warning
   on the run and nothing more: the exit code, the selection and the outputs never change, and every

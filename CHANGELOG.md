@@ -5,6 +5,12 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **The job times say how many tests each test job ran.** A workflow's own rule (a path rule on
+  `.github/`, say) can run every test after Auryn has selected a few, and the dashboard then took
+  the full suite's job time for the selection's and recorded a negative saving. The report step now
+  reads each finished test job's log and sends the count its test runners' summary lines give
+  (`tests_ran`, a number only), so the collector can tell such a run from a slow selection. Nothing
+  to configure: it uses the `actions: read` the job times already need.
 - **A cached graph that can't be loaded no longer sticks.** When the embedded FalkorDB refused the
   restored graph (one a newer FalkorDB saved, read after an `auryn-version` pin or a downgrade; a
   truncated save), every push failed before saving and the next one restored the same entry, which

@@ -37,11 +37,26 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.answer(200, {"value": "tok"})
         if self.path.startswith("/deny"):
             return self.answer(403, {"message": "Resource not accessible by integration"})
+        if self.path.startswith("/blob/"):   # where a job's log redirects: no token may follow
+            if self.headers.get("authorization"):
+                return self.answer(400, {"message": "a token sent to the blob store"})
+            body = "2026-12-29T10:04:59.1234567Z \x1b[32m===== 17 passed, 2 skipped, 3 deselected in 1.20s =====\x1b[0m\n"
+            b = body.encode(); self.send_response(200); self.send_header("content-length", str(len(b)))
+            self.end_headers(); self.wfile.write(b); return
+        if "/actions/jobs/" in self.path and self.path.endswith("/logs"):   # a job's log
+            jid = int(self.path.split("/actions/jobs/")[1].split("/")[0])
+            if jid == 40:
+                self.send_response(302); self.send_header("location", self.path.split("/repos/")[0] + "/blob/40")
+                self.send_header("content-length", "0"); self.end_headers(); return
+            text = {42: "test result: ok. 4 passed; 1 failed; 2 ignored; 0 measured\n"
+                        "5 passed in 0.10s\n"}.get(jid, "no summary here\n")
+            b = text.encode(); self.send_response(200); self.send_header("content-length", str(len(b)))
+            self.end_headers(); self.wfile.write(b); return
         if "/actions/runs/" in self.path and "/jobs" in self.path:   # GitHub's jobs API: two pages
             page = int(self.path.rsplit("page=", 1)[1])
             jobs = [{"name": "lint", "status": "completed", "conclusion": "success",
                      "started_at": "2026-12-29T10:00:00Z", "completed_at": "2026-12-29T10:01:00Z"},
-                    {"name": "ci / run-tests (1)", "status": "completed", "conclusion": "success",
+                    {"id": 40, "name": "ci / run-tests (1)", "status": "completed", "conclusion": "success",
                      "started_at": "2026-12-29T10:01:00Z", "completed_at": "2026-12-29T10:05:00Z",
                      "labels": ["ubuntu-latest"], "runner_name": "r1"},
                     {"name": "flow tests/flow/test_x.py (arm64)", "status": "completed", "conclusion": "failure",
@@ -242,6 +257,11 @@ has "  ... a job still running is marked" "$out" '"running": true'
 check "  ... a queued job is sent unfinished, not running" "$(python3 -c 'import json,sys; t=sys.stdin.read(); b=json.loads(t[t.index("{"):t.rindex("}")+1]); print([ (j["running"], j["completed_at"]) for j in b["events"][0]["jobs"] if j["family"]=="flow-queued"])' <<<"$out")" "[(False, None)]"
 has "  ... the reporting job: its time so far" "$out" '"self": true'
 has "  ... exit 0" "$out" "exit=0"
+ran() { python3 -c 'import json,sys; t=sys.stdin.read(); b=json.loads(t[t.index("{"):t.rindex("}")+1]); print(sorted((j["family"], j.get("tests_ran", -1)) for j in b["events"][0]["jobs"]))' <<<"$1"; }
+check "  ... each finished test job: the tests its log says ran (the redirect without the token)" "$(ran "$out")" \
+  "[('flow', -1), ('flow-queued', -1), ('report', -1), ('run-tests', -1), ('run-tests', -1), ('run-tests', 12), ('run-tests', 19)]"
+hasnt "  ... a job not finished: no log read" "$(cat "$work/requests")" "/actions/jobs/41/logs"
+hasnt "  ... a skipped or other job: no log read" "$(cat "$work/requests")" "/actions/jobs/0/logs"
 reset
 out=$(GITHUB_API_URL="$url/deny" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs)
 has "jobs: no 'actions: read': a log line" "$out" "the job needs 'actions: read'"
