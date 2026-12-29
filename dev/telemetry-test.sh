@@ -192,6 +192,9 @@ echo '{"tests": {"app/[id]/page.test.ts": [], "app/[id]/other.test.ts": []}, "kn
 echo '{"tests": {"app/[id]/t.py::case[1]": [], "app/[id]/t.py::case[2]": []}, "known_tests": 8, "selected_tests": 2,
   "durations": {"app/[id]/t.py::case": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-br2.json"
 check "scope: a test's parameters, under a bracketed path: 1 of 7" "$(payload "$work/sel-br2.json" --run-all false)" "recorded 7 1 70 5"
+echo '{"tests": {"t.py::C::kind[std::string]": []}, "known_tests": 8, "selected_tests": 1,
+  "durations": {"t.py::C::kind": 5}, "time": {"timed_tests": 7, "all_s": 70, "selected_timed": 1, "selected_s": 5}}' > "$work/sel-cc.json"
+check "scope: parameters holding '::': 1 of 7" "$(payload "$work/sel-cc.json" --run-all false)" "recorded 7 1 70 5"
 check "scope: a path's own brackets are no parameters: 2 of 8" "$(payload "$work/sel-br.json" --run-all false)" "recorded 8 2 70 5"
 check "scope: a timed test (two cases) and a new one: 2 of 8" "$(payload "$work/sel-mix.json" --run-all false)" "recorded 8 2 70 5"
 

@@ -256,8 +256,8 @@ def untimed_selected(sel: dict) -> int | None:
     # a test case's parameters ("t.py::name[1]") are one test; a path's own brackets ("app/[id]/x.ts")
     # are not parameters, so only the last "::" part loses them
     bare = set()
-    for k in sel.get("tests") or {}:
-        path, sep, name = k.rpartition("::")
+    for k in sel.get("tests") or {}:   # the file is before the first "::"; parameters may hold "::"
+        path, sep, name = k.partition("::")
         bare.add(f"{path}::{re.sub(r'[[].*$', '', name)}" if sep else k)
     return sum(1 for b in bare if b not in durations and b.split("::", 1)[0] not in durations)
 
@@ -694,6 +694,7 @@ def job_log_count(job_id, token: str, deadline: float) -> int | None:
     req = urllib.request.Request(os.environ.get("GITHUB_API_URL", "https://api.github.com")
                                  + f"/repos/{repo}/actions/jobs/{int(job_id)}/logs",
                                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    req.deadline = deadline
     try:
         with urllib.request.build_opener(_NoAuthRedirect).open(req, timeout=left) as r:
             parts, size = [], 0
@@ -904,6 +905,10 @@ class _NoAuthRedirect(urllib.request.HTTPRedirectHandler):
         if new is not None:
             new.headers.pop("Authorization", None)
             new.unredirected_hdrs.pop("Authorization", None)
+            deadline = getattr(req, "deadline", None)
+            if deadline is not None:   # the next request waits only for the time left, not the first's
+                req.timeout = max(0.05, deadline - time.monotonic())   # (urllib opens it with req.timeout)
+                new.deadline = deadline
         return new
 
 
