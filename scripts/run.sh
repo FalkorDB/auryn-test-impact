@@ -91,12 +91,38 @@ fi
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
 # an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
 agents=(); case "$(auryn install --help 2>/dev/null || true)" in *--no-agents*) agents=(--no-agents) ;; esac
+# Embedded: whether the cached graph loads. One the embedded FalkorDB refuses (an RDB a newer
+# FalkorDB wrote, read after an auryn-version pin or a downgrade; a truncated save) would fail every
+# run, and the cache would hand the same entry to the next one: each restore keeps it from expiring.
+# "This graph can't be loaded" is told from any other failure by starting again without it: when an
+# empty database starts, the graph was the problem. Then a push records every test into a new graph
+# and saves it (the next pull request selects from that), and a pull request runs every test. When
+# the empty one fails too, the step fails (the quick start runs every test), as any failure does.
+unloadable=false
+load_cached() {
+  [ -f "$AURYN_HOME/store.db" ] || return 0
+  local err="$RUNNER_TEMP/auryn-load.log"
+  auryn list >/dev/null 2>"$err" && return 0
+  auryn stop >/dev/null 2>&1 || true   # (one that started but then failed: it holds the file)
+  mv "$AURYN_HOME/store.db" "$RUNNER_TEMP/auryn-unloadable.db"
+  if ! auryn list >/dev/null 2>>"$err"; then
+    echo "::error title=Auryn test impact::The embedded FalkorDB doesn't start, even without the cached graph:"
+    tail -n 20 "$err"; tail -n 20 "$AURYN_HOME/run/serve.log" 2>/dev/null || true
+    exit 1
+  fi
+  unloadable=true
+  local then="every test runs"
+  case "$EVENT" in push|schedule|workflow_dispatch) then="this run records every test into a new graph" ;; esac
+  echo "::warning title=Auryn test impact::The cached graph couldn't be loaded (an older Auryn or FalkorDB reading a newer one's, or a damaged save); it is set aside: $then."
+  tail -n 20 "$AURYN_HOME/run/serve.log" 2>/dev/null || true
+}
 if $embedded; then
   [ "$EVENT_ACTION" = closed ] && exit 0
   mkdir -p "$AURYN_HOME"
   # The cached graph becomes the embedded FalkorDB's database before it starts.
   [ -f "$GRAPH_DIR/store.db" ] && cp "$GRAPH_DIR/store.db" "$AURYN_HOME/store.db"
   auryn install -y ${agents[@]+"${agents[@]}"} --backend local --trigger manual >/dev/null
+  load_cached
 else
   conn=(--host "$FDB_HOST" --port "$FDB_PORT")
   [ -n "$FDB_USER" ] && conn+=(--username "$FDB_USER")
@@ -257,6 +283,31 @@ big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of th
   jq -e --argjson p "$RUN_ALL_ABOVE" '.known_tests > 0 and ((.selected_tests // (.tests | length)) * 100 >= .known_tests * $p)' <<<"$1" >/dev/null
 }
 
+# A push run whose commit is older than the graph's: "Re-run all jobs" on an older push after a
+# newer one saved. Recording would move the newest graph back to the older commit, save it as the
+# newest entry, and the tidy step would delete the newer one. Such a run records nothing (its tests
+# still run). $1 = the commit the graph is at (empty: none). True when HEAD is an ancestor of it.
+# Ancestry: git when it has the history, else GitHub's compare API (a depth-1 checkout). Unknown
+# (the API fails): only the branch's tip records; never a run that might move the graph back.
+behind_graph() {
+  local at=$1 head status tip
+  head=$(git rev-parse HEAD)
+  [ -n "$at" ] && [ "$at" != "$head" ] || return 1
+  fetch "$at" || return 1   # the graph's commit gone (a force-push): at_head starts it again
+  GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$at" "$head" 2>/dev/null && return 1
+  GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$head" "$at" 2>/dev/null && return 0
+  status=$(curl -fsS -H "Authorization: Bearer $TOKEN" \
+    "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$at...$head" 2>/dev/null | jq -r '.status // empty' 2>/dev/null || true)
+  case "$status" in
+    behind) return 0 ;;          # HEAD is a commit before the graph's
+    ahead|diverged) return 1 ;;  # after it, or a force-push since: the sync moves the graph on
+  esac
+  tip=$(git ls-remote origin "refs/heads/$DEFAULT_BRANCH" 2>/dev/null | cut -f1 || true)
+  [ -n "$tip" ] && [ "$tip" = "$head" ] && return 1
+  echo "Can't tell whether $head comes after the graph's commit $at (${status:-the compare API failed}), and it isn't $DEFAULT_BRANCH's tip." >&2
+  return 0
+}
+
 # Coverage on the default branch: which tests to record. $1 = the graph, $2 = the commit it was at
 # before this run's sync. Only the tests the push changed run again; every other test's coverage
 # still holds (nothing it ran changed). Everything runs for a new graph, a build-file change, a big
@@ -264,7 +315,7 @@ big() {  # $1 = tests-for JSON: true when it selects run-all-above percent of th
 # Sets why (non-empty: record every test), and otherwise sel, the tests in $list and since. Shard
 # jobs decide here too, each from the same graph and diff: the same decision (shard.sh checks it).
 # full-recording: code (Auryn 1.15.0+, which reports run_all_code and run_all_rest): a push whose
-# files needing the whole suite are none of them code (a lockfile, a workflow, a manifest) keeps the
+# files needing the whole suite are none of them code (a lockfile, a manifest) keeps the
 # coverage of the tests the rest of it doesn't select. Those files change how the suite runs, not
 # which functions a test runs; the scheduled run records every test. Sets not_code to them, and sel
 # to the rest of the selection: its own count and time (run_all_rest), not the whole suite's.
@@ -282,6 +333,7 @@ decide() {
   local g=$1 prev=$2 from
   why="" sel="" since=() not_code=""
   if [ "$EVENT" != push ]; then why="a $EVENT run records every test"
+  elif ${unloadable:-false}; then why="the cached graph couldn't be loaded"
   elif [ -z "$prev" ] || ! fetch "$prev"; then why="a new graph"
   else
     fetch_covered "$g"
@@ -395,6 +447,13 @@ case "$EVENT:$EVENT_ACTION" in
       echo "Not the default branch; nothing to do."; exit 0
     fi
     out graph "$main_graph"
+    graph_at=$(synced "$main_graph")
+    if behind_graph "$graph_at"; then
+      echo "::notice title=Auryn test impact::$GITHUB_SHA is older than the commit $DEFAULT_BRANCH's graph is at ($graph_at): a re-run of an older push? Its coverage isn't recorded, so the graph doesn't move back; run every test as usual."
+      printf '### Auryn test impact\nNothing recorded: %s is older than the commit the graph is at (%s), which keeps its coverage.\n' "$GITHUB_SHA" "$graph_at" >> "$GITHUB_STEP_SUMMARY"
+      out run-all true
+      exit 0
+    fi
     if [ -n "$SHARD" ] && ! $embedded; then
       # a copy of its own: shard jobs run at once, and only the merge job updates the graph
       stage="${main_graph}__shard-${SHARD}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -456,6 +515,8 @@ case "$EVENT:$EVENT_ACTION" in
       telemetry selection --run-all true --reason-kind no_recording --artifact-dir "$RUNNER_TEMP/auryn-tia-selection"
       exit 0
     }
+    $unloadable && everything "the cached graph of $DEFAULT_BRANCH couldn't be loaded (an older Auryn or FalkorDB reading a newer one's, or a damaged save). The next push to $DEFAULT_BRANCH records a new one." \
+      "the cached graph couldn't be loaded"
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
       everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)." \
         "no coverage recorded yet"

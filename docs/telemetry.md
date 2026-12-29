@@ -47,7 +47,10 @@ permissions:
 jobs:
   test:
     steps:
-      # ... checkout, setup ...
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0                  # ← the post-merge check reads the history since its last run
+      # ... setup ...
       - id: auryn
         uses: FalkorDB/auryn-test-impact@v1
         continue-on-error: true

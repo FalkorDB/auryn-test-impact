@@ -52,6 +52,12 @@ one GitHub merged it onto, in a depth-1 checkout too, when the base branch has m
 event's base; and the default branch's graph's commit instead while that graph is behind it (a fake
 compare API answers in a depth-1 checkout; unknown or failing, the wider choice).
 
+`dev/heal-test.sh` checks that a cached graph the embedded FalkorDB can't load is set aside (a push
+records a new one, a pull request runs every test), told from a FalkorDB that doesn't start at all;
+and that a push run whose commit is older than the graph's (a re-run) records nothing (git's ancestry,
+else a fake compare API, else the branch's tip). `dev/tidy-test.sh` checks which cache entries the
+cleanup deletes: never a newer commit's.
+
 `dev/shard-test.sh` checks recording in shards (`scripts/shard.sh`): the inputs, the decision every
 shard makes from the same graph and diff (`decide()`), the plan each writes, and the merge job's
 refusals (a shard missing or not listed, shards that disagree, another commit, a graph that moved).
