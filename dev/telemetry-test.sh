@@ -35,6 +35,29 @@ class H(http.server.BaseHTTPRequestHandler):
             return self.answer(500, {})
         if self.path.startswith("/token"):
             return self.answer(200, {"value": "tok"})
+        if self.path.startswith("/deny"):
+            return self.answer(403, {"message": "Resource not accessible by integration"})
+        if "/actions/runs/" in self.path and "/jobs" in self.path:   # GitHub's jobs API: two pages
+            page = int(self.path.rsplit("page=", 1)[1])
+            jobs = [{"name": "lint", "status": "completed", "conclusion": "success",
+                     "started_at": "2026-12-29T10:00:00Z", "completed_at": "2026-12-29T10:01:00Z"},
+                    {"name": "ci / run-tests (1)", "status": "completed", "conclusion": "success",
+                     "started_at": "2026-12-29T10:01:00Z", "completed_at": "2026-12-29T10:05:00Z",
+                     "labels": ["ubuntu-latest"], "runner_name": "r1"},
+                    {"name": "flow tests/flow/test_x.py (arm64)", "status": "completed", "conclusion": "failure",
+                     "started_at": "2026-12-29T10:01:00Z", "completed_at": "2026-12-29T10:02:00Z"}] if page == 1 else [
+                    {"id": 41, "name": "ci / run-tests (2)", "status": "in_progress", "conclusion": None,
+                     "started_at": "2026-12-29T10:01:00Z", "completed_at": None, "runner_name": "me"},
+                    {"id": 42, "name": "run-tests-tests/unit/test_y.py", "status": "completed", "conclusion": "success",
+                     "started_at": "2026-12-29T10:01:00Z", "completed_at": "2026-12-29T10:02:00Z"},
+                    {"id": 43, "name": "report", "status": "in_progress", "conclusion": None,
+                     "started_at": "2026-12-29T10:06:00Z", "completed_at": None, "runner_name": "me"},
+                    {"id": 44, "name": "flow-queued (1)", "status": "queued", "conclusion": None,
+                     "started_at": None, "completed_at": None},
+                    {"id": 45, "name": "ci (amd64) / run-tests-checkout (arm64)", "status": "completed",
+                     "conclusion": "success", "started_at": "2026-12-29T10:01:00Z",
+                     "completed_at": "2026-12-29T10:02:00Z"}]
+            return self.answer(200, {"total_count": 8, "jobs": jobs})
         return self.answer(200, {})
     do_GET = do_POST = handle_one
 s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -184,10 +207,64 @@ check "a slow GitHub API: stopped at the time limit" "$(( $(date +%s) - t0 <= 3 
 has "  ... a warning" "$out" "over its 1 s limit"
 has "  ... exit 0" "$out" "exit=0"
 
+# ---- the run's job times (schema 2): GitHub's jobs API, every page, at dashboard only
+reset
+export GITHUB_REPOSITORY=o/r GITHUB_RUN_ID=7 GITHUB_RUN_ATTEMPT=2 RUNNER_NAME=me JOB_CHECK_RUN_ID=43
+out=$(GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs --test-jobs 'run-tests|flow[-a-z]*|report')
+has "jobs: the attempt's jobs, every page" "$(cat "$work/requests")" "GET /repos/o/r/actions/runs/7/attempts/2/jobs?per_page=100&page=2"
+has "  ... sent" "$out" "sent 1 event(s)"
+body=$(cat "$work/requests.body" 2>/dev/null)
+has "  ... schema 2" "$body" '"intValue": "2"'
+has "  ... a shard's family, split and labels" "$out" '"family": "run-tests"'
+has "  ... a matrix index is a shard" "$out" '"kind": "shard"'
+has "  ... one job per test file, its architecture" "$out" '"arch": "arm64"'
+hasnt "  ... never the test file" "$out" "test_x.py"
+hasnt "  ... nor a path inside a job's own name" "$out" "test_y"
+hasnt "  ... nor a matrix value before the first space" "$out" "checkout"
+has "  ... the family is what the pattern matched" "$out" '"family": "flow-queued"'
+has "  ... the architecture is the job's own, not its caller's" "$out" '"arch": "arm64"'
+hasnt "  ... never the caller's" "$out" '"arch": "amd64"'
+check "  ... the reporting job by its check run id, only it" "$(grep -c '"self": true' <<<"$out")" 1
+hasnt "  ... only the test jobs" "$out" '"family": "lint"'
+has "  ... a job still running is marked" "$out" '"running": true'
+check "  ... a queued job is sent unfinished, not running" "$(python3 -c 'import json,sys; t=sys.stdin.read(); b=json.loads(t[t.index("{"):t.rindex("}")+1]); print([ (j["running"], j["completed_at"]) for j in b["events"][0]["jobs"] if j["family"]=="flow-queued"])' <<<"$out")" "[(False, None)]"
+has "  ... the reporting job: its time so far" "$out" '"self": true'
+has "  ... exit 0" "$out" "exit=0"
+reset
+out=$(GITHUB_API_URL="$url/deny" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs)
+has "jobs: no 'actions: read': a log line" "$out" "the job needs 'actions: read'"
+check "  ... nothing sent, no token asked" "$(requests)" 1
+has "  ... exit 0" "$out" "exit=0"
+reset
+out=$(GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level counts --endpoint "$url" jobs)
+has "jobs: dashboard only" "$out" "dashboard only"
+check "  ... no request at all" "$(requests)" 0
+reset
+out=$(GITHUB_API_URL="$url" GITHUB_TOKEN="" emit --level dashboard --endpoint "$url" jobs)
+has "jobs: no GitHub token: nothing sent" "$out" "no GitHub token"
+t0=$(date +%s)
+out=$(GITHUB_API_URL="$url/slow" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" --time-limit 2 jobs)
+check "jobs: a slow GitHub API: bounded" "$(( $(date +%s) - t0 <= 3 ))" 1
+has "  ... exit 0" "$out" "exit=0"
+# a broad pattern: the family is never a path
+reset
+out=$(GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs --test-jobs '.*')
+hasnt "jobs: a broad pattern never sends a path" "$out" "test_y"
+hasnt "  ... nor a file" "$out" "test_x"
+
+# no check run id: a runner name two running jobs share names neither as this job
+reset
+out=$(JOB_CHECK_RUN_ID="" GITHUB_API_URL="$url" GITHUB_TOKEN=t emit --level dashboard --endpoint "$url" jobs)
+hasnt "jobs: an ambiguous runner name marks no job as this one" "$out" '"self": true'
+has "  ... and leaves out none (empty --test-jobs: every job)" "$out" '"elapsed_s"'
+hasnt "  ... with no pattern, no family at all" "$out" '"family": "run-tests"'
+unset GITHUB_RUN_ID GITHUB_RUN_ATTEMPT RUNNER_NAME JOB_CHECK_RUN_ID
+
 # ---- the action's own steps: every telemetry step runs only at counts or dashboard
 gate="inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard'"
 check "action.yml: no step gated on != 'off'" "$(grep -c "telemetry != 'off'" "$here/../action.yml" "$here/../report/action.yml" | awk -F: '{s+=$2} END {print s}')" 0
 check "action.yml: the selection upload is gated" "$(grep -cF "$gate" "$here/../action.yml")" 1
 check "report/action.yml: the tests event and the check's state are gated" "$(grep -cF "$gate" "$here/../report/action.yml")" 2
+check "report/action.yml: the job times only at dashboard" "$(grep -cF "if: inputs.telemetry == 'dashboard' && inputs.test-jobs != ''" "$here/../report/action.yml")" 1
 
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

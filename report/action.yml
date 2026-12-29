@@ -1,9 +1,9 @@
 name: Auryn test impact, report
-description: "Opt-in telemetry (ADR 0010): after the tests, send the tests event from JUnit; on the default branch, run the post-merge safety check. Off by default; never fails the job. See docs/telemetry.md."
+description: "Opt-in telemetry (ADR 0010): after the tests, send the tests event from JUnit; on the default branch, run the post-merge safety check; from a job after the test jobs, send the run's job times. Off by default; never fails the job. See docs/telemetry.md."
 inputs:
   junit:
-    description: Glob of the JUnit XML files the test step wrote.
-    required: true
+    description: Glob of the JUnit XML files the test step wrote. Empty (a job that runs no tests, after the test jobs) sends no tests event and runs no check.
+    default: ""
   telemetry:
     description: off | counts | dashboard (as the main step).
     default: "off"
@@ -22,14 +22,17 @@ inputs:
   test-step-start:
     description: Epoch seconds when the test step started (e.g. a step that runs `date +%s` into an output). Empty = no test-step time is sent.
     default: ""
+  test-jobs:
+    description: "With telemetry: dashboard, from a job that runs after the test jobs: a regular expression of the names of the jobs that run the tests, matching their family and not what follows it ('^run-tests', not '^run-tests.*'). The run's job times (GitHub's API) are sent for those jobs, so the dashboard measures the time saved. Empty (the default): no job times are sent. Needs 'actions: read'."
+    default: ""
   github-token:
-    description: "The post-merge check lists the merged PRs and their selection artifacts (needs 'actions: read')."
+    description: "The post-merge check lists the merged PRs and their selection artifacts, and the job times list this run's jobs (both need 'actions: read')."
     default: ${{ github.token }}
 runs:
   using: composite
   steps:
     - name: Send the tests event
-      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com'))
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com')) && inputs.junit != ''
       continue-on-error: true
       shell: bash
       env:
@@ -50,7 +53,7 @@ runs:
     # run) in a cache entry of its own: the graph's entry is saved before this step runs.
     - name: Restore the check's state
       id: state
-      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event_name != 'pull_request'
+      if: (inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard') && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event_name != 'pull_request' && inputs.junit != ''
       continue-on-error: true
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
       with:
@@ -84,3 +87,22 @@ runs:
       with:
         path: ${{ runner.temp }}/auryn-tia-check
         key: auryn-tia-check-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    # The run's job times (schema 2, dashboard only): GitHub's API lists this run attempt's jobs; the
+    # test jobs' times go to the collector, which measures the time saved from them. Run it from a job
+    # that needs every test job. No 'actions: read', or the API fails: nothing sent, the run unaffected.
+    - name: Send the job times
+      if: inputs.telemetry == 'dashboard' && inputs.test-jobs != '' && (github.event.repository.visibility == 'public' || !startsWith(inputs.telemetry-endpoint, 'https://tia-telemetry.falkordb.com'))
+      continue-on-error: true
+      shell: bash
+      env:
+        TELEMETRY: ${{ inputs.telemetry }}
+        TELEMETRY_PUBLIC: ${{ inputs.telemetry-public }}
+        TELEMETRY_ENDPOINT: ${{ inputs.telemetry-endpoint }}
+        TELEMETRY_HEADERS: ${{ inputs.telemetry-headers }}
+        AURYN_ACTION_VERSION: ${{ github.action_ref }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        TEST_JOBS: ${{ inputs.test-jobs }}
+        JOB_CHECK_RUN_ID: ${{ job.check_run_id }}   # this job's id in the jobs API: which job is reporting
+      run: |
+        python3 "$GITHUB_ACTION_PATH/../scripts/telemetry.py" jobs --test-jobs "$TEST_JOBS" \
+          || echo "::warning title=Auryn telemetry::the job times were skipped; CI is unaffected."
