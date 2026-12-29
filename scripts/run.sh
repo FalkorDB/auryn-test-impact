@@ -258,6 +258,31 @@ own_changes_ok() {
   echo "The graph doesn't know its coverage's commit: comparing with the graph's commit, not counting the pull request's own changes alone." >&2
   return 1
 }
+# Whether to pass Auryn's --coverage-ancestor (1.15.5+): the commit the graph's coverage is of ($1) is
+# the base ($2) or an ancestor of it. Auryn checks that with git, which a depth-1 checkout can't
+# show: without the flag it counts the coverage as newer than the code under test and runs more
+# tests (every test when the change touches code no test runs). Here: git when it has the history,
+# else GitHub's compare API ("ahead": the base is after the graph's commit). Unknown, a failed call
+# or any other answer (behind, diverged): no flag, never the narrower choice.
+coverage_ancestor() {
+  local at=$1 base=$2 status="" rc body
+  case "$(auryn tests-for --help 2>/dev/null || true)" in *--coverage-ancestor*) ;; *) return 1 ;; esac
+  [ -n "$at" ] && [ -n "$base" ] || return 1
+  [ "$at" = "$base" ] && return 0
+  if [ "$(git rev-parse --is-shallow-repository 2>/dev/null)" = false ]; then
+    # the whole history: git's answer is final (0 yes, 1 no); only an error asks the API
+    rc=0; GIT_NO_LAZY_FETCH=1 git merge-base --is-ancestor "$at" "$base" 2>/dev/null || rc=$?
+    case "$rc" in 0) return 0 ;; 1) echo "The graph's coverage is of $at, which isn't $base or before it: Auryn counts it as newer than the code under test." >&2; return 1 ;; esac
+  fi
+  # (a failed or cut-short call answers nothing, whatever it printed)
+  if body=$(curl -fsS --connect-timeout 10 --max-time 60 -H "Authorization: Bearer $TOKEN" \
+      "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/compare/$at...$base" 2>/dev/null); then
+    status=$(jq -r '.status // empty' <<<"$body" 2>/dev/null || true)
+  fi
+  case "$status" in identical|ahead) return 0 ;; esac
+  echo "The graph's coverage is of $at, which isn't known to be $base or before it (${status:-the compare API failed}): Auryn counts it as newer than the code under test." >&2
+  return 1
+}
 why_all() {  # $1 = tests-for JSON with a non-empty run_all
   jq -r '.run_all_reason // ((.run_all | join(", ")) + " changed")' <<<"$1"
 }
@@ -597,6 +622,7 @@ case "$EVENT:$EVENT_ACTION" in
       *--pytest-plugin*) plugin=(--pytest-plugin "$plugin_dir") ;; esac
     sel_t0=$(now)
     own=(); ! $own_changes || own=(--own-changes)
+    ! $own_changes || ! coverage_ancestor "$covered_at" "$base" || own+=(--coverage-ancestor)
     rc=0
     sel=$(AURYN_GRAPH="$pr_graph" bounded auryn tests-for --base "$base" --head "$head" --json ${plugin[@]+"${plugin[@]}"} ${own[@]+"${own[@]}"}) || rc=$?
     if timed_out "$rc"; then

@@ -5,6 +5,15 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **A pull request tested on code older than the default branch's graph runs the tests it needs.**
+  With Auryn 1.15.5+, the action tells Auryn (`--coverage-ancestor`) when the graph's coverage
+  commit is the pull request's base or before it, which a depth-1 checkout can't show (git when it
+  has the history, else GitHub's compare API). Otherwise Auryn counts the coverage as newer than the
+  code under test (a re-run of an old merge, a head checkout from before the recording): it runs the
+  tests that ran the changed files and every test the default branch's changes since select, and
+  the whole suite when the change touches code no recorded test runs ("main's coverage is newer
+  than the code under test"). Re-running an old pull request run used to select nothing for a
+  function only the older code called through a dispatch table, and pass.
 - **The graph's save no longer fails on a background save in progress.** The embedded FalkorDB
   started with falkordb-lite's save schedule (a background save after 1000 writes in 15 s, and so
   on), so recording kept forking background saves, and the one running at the end refused the
