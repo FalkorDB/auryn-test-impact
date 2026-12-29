@@ -5,6 +5,13 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **The graph's save no longer fails on a background save in progress.** The embedded FalkorDB
+  started with falkordb-lite's save schedule (a background save after 1000 writes in 15 s, and so
+  on), so recording kept forking background saves, and the one running at the end refused the
+  job's SAVE ("Background save already in progress"): the save step failed and the default
+  branch's graph stayed at its previous commit. The job now turns those automatic saves off (it
+  saves once, at the end), and the final save waits out one that is running, then saves (bounded:
+  10 minutes; past that the step fails, never reporting a save that didn't happen).
 - **The job times say how many tests each test job ran.** A workflow's own rule (a path rule on
   `.github/`, say) can run every test after Auryn has selected a few, and the dashboard then took
   the full suite's job time for the selection's and recorded a negative saving. The report step now

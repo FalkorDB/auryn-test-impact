@@ -58,6 +58,10 @@ and that a push run whose commit is older than the graph's (a re-run) records no
 else a fake compare API, else the branch's tip). `dev/tidy-test.sh` checks which cache entries the
 cleanup deletes: never a newer commit's.
 
+`dev/save-test.sh` checks the graph's save (`scripts/save.py`, run.sh's `keep()`) against a fake
+FalkorDB: it waits out a background save in progress, then saves; it fails past its bound; `off`
+clears the automatic save schedule.
+
 `dev/shard-test.sh` checks recording in shards (`scripts/shard.sh`): the inputs, the decision every
 shard makes from the same graph and diff (`decide()`), the plan each writes, and the merge job's
 refusals (a shard missing or not listed, shards that disagree, another commit, a graph that moved).
