@@ -453,7 +453,7 @@ With `dashboard`, the `report` step can also send the run's job times from a job
 | Output | |
 |---|---|
 | `run-all` | `true` when the change needs the whole suite |
-| `tests-file` | A file of the test ids to run, one per line. Empty when nothing is affected or `run-all` is `true` |
+| `tests-file` | On a pull request or merge queue group, a file of the test ids to run, one per line (the [other languages](docs/languages.md) steps read it as `TESTS_FILE`). The file is empty when nothing is affected or `run-all` is `true` |
 | `tests` | The same ids, space-separated (a long list doesn't fit an environment variable: use `tests-file`) |
 | `pytest-plugin-dir` | A folder with a pytest plugin, `auryn_select.py` (standard library only, pytest 7+), and the selection: with `PYTHONPATH=<folder> pytest -p auryn_select`, pytest collects only the selected test files and runs only the selected tests. A module skipped at import in the job is reported as skipped, and exit code 5 (every selected test skipped) becomes 0; with Auryn 1.15.4+, ids that don't fit the checkout run every test instead. Empty when `run-all` is `true`, and before Auryn 1.9.7: run every test then |
 | `test-files-file` | The selection's Python test files, one per line (to split a run by file, for example) |
