@@ -5,6 +5,14 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **A recording that fails says so, with the fix.** The quick start runs the action with
+  `continue-on-error: true`, so a push whose recording failed (no test runner found; most tests
+  failing because the recording ran plain `jest` where the suite needs `--config`; a runner listing
+  no tests) left a green job, and every pull request then said "no coverage recorded yet". The step
+  still fails, as before, and now also writes an error annotation on the run's page and a step
+  summary naming Auryn's error and the fix (`.auryn/tests.toml`, its `command`, the test
+  dependencies). A pull request with no graph now says the last recording may have failed (see its
+  summary), rather than suggesting "no test runner found?". No test runs fewer: a failed step still runs every test.
 - **A pull request tested on code older than the default branch's graph runs the tests it needs.**
   With Auryn 1.15.5+, the action tells Auryn (`--coverage-ancestor`) when the graph's coverage
   commit is the pull request's base or before it, which a depth-1 checkout can't show (git when it
