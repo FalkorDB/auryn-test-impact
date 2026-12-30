@@ -337,6 +337,8 @@ check "run all: Tcl and C++ headers are source" "$(kind '{"run_all": ["lib/x.tcl
 check "run all: a build script is a build file" "$(kind '{"run_all": ["setup.py", "app/build.gradle.kts", "crate/build.rs"], "run_all_reason": "x"}')" build_file
 check "run all: PL/SQL sources are source" "$(kind '{"run_all": ["db/proc.prc"], "run_all_reason": "x"}')" shared_code
 check "run all: a runner's or bundler's config is a build file" "$(kind '{"run_all": ["jest.config.js", "web/vitest.config.ts", "karma.conf.js"], "run_all_reason": "x"}')" build_file
+check "run all: a Cython include is source" "$(kind '{"run_all": ["src/common.pxi"], "run_all_reason": "x"}')" shared_code
+check "run all: a folder in parentheses is still a path" "$(kind '{"run_all": ["(legacy)/uv.lock", "(legacy)/uv.lock (its code runs once per process)"], "run_all_reason": "x"}')" build_file
 check "run all: none" "$(kind '{"run_all": [], "known_tests": 0}')" no_recording
 check "run.sh leaves the category to telemetry.py" "$(grep -c "why_kind=shared_code" "$here/../scripts/run.sh")" 0
 
