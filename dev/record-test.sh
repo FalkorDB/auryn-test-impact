@@ -24,6 +24,7 @@ case "$1" in
   ingest) echo "at $(git rev-parse HEAD)" > "$db" ;;
   tests-for) printf '{"tests": {"t.py::test_a": ["new test"]}, "run_all": [], "known_tests": 3, "diffed_from": "%s"}\n' "$4" ;;
   coverage)
+    case " $* " in *" --help "*) echo "--save DIR  --merge DIR"; exit 0 ;; esac
     echo "pytest: listing tests" >&2
     if [ -n "${FAIL_ERR:-}" ]; then
       printf '\033[31merror: %s\033[0m\n' "$FAIL_ERR" >&2
@@ -43,6 +44,7 @@ run_e2e() {  # $1 = the restored store.db's content ("" = none); prints the exit
     GITHUB_REF=refs/heads/main DEFAULT_BRANCH=main GITHUB_REPOSITORY=o/repo GITHUB_SHA=$(git rev-parse HEAD) \
     TOKEN=x GITHUB_API_URL=http://127.0.0.1:9 RUN_ALL_ABOVE=90 PR= TTL=7d RUNNERS= JOBS= COMMENT=false \
     BASE_SHA= PR_HEAD_SHA= GITHUB_RUN_ID=1 GITHUB_RUN_ATTEMPT=1 GITHUB_SERVER_URL=https://github.com \
+    SHARD_DIR="$e2e/shard" SHARDS_DIR="$e2e/shards" \
     "$here/../scripts/run.sh" >"$e2e/log" 2>&1); echo "exit $?"
   cat "$e2e/out" "$e2e/sum"
 }
@@ -90,4 +92,22 @@ got=$(FAIL_ERR="something else: 50% off" run_e2e "")
 check "another error: the step fails" "$(head -1 <<<"$got")" "exit 1"
 check "  ... points at the log" "$(grep '^::error' "$e2e/log" | grep -c "see the Auryn step's log")" 1
 check "  ... a % in it is escaped" "$(grep '^::error' "$e2e/log" | grep -c '50%25 off')" 1
+# shards: a shard job's recording, and the merge job's ingest of them, report a failure the same way
+got=$(SHARD=a FAIL_ERR="pytest: 9 of 10 tests failed -- is this the environment the tests run in?" run_e2e "")
+check "a shard whose recording fails: the step fails" "$(head -1 <<<"$got")" "exit 1"
+check "  ... the annotation, with the fix" "$(grep '^::error' "$e2e/log" | grep -c 'Fix: most tests failed under the recording')" 1
+check "  ... no shard saved for the merge" "$(grep -c '^shard-saved=' <<<"$got")" 0
+check "  ... the summary claims no recording" "$(grep -c 'Recorded the coverage of every test of this shard' <<<"$got")" 0
+got=$(SHARD=a run_e2e "")
+check "a shard whose recording works: saved for the merge" "$(grep -c '^shard-saved=true' <<<"$got")" 1
+check "  ... no recording error" "$(annotation)" 0
+rm -rf "$e2e/shards"; mkdir -p "$e2e/shards"; cp -R "$e2e/shard" "$e2e/shards/auryn-shard-a"
+got=$(MERGE=true SHARDS=a FAIL_ERR="the shard a's recording can't be read" run_e2e "")
+check "a merge whose ingest fails: the step fails" "$(head -1 <<<"$got")" "exit 1"
+check "  ... the annotation, pointing at the log" "$(grep '^::error' "$e2e/log" | grep -c "No coverage recorded: the shard a's recording can't be read. Fix: see the Auryn step's log")" 1
+check "  ... saves nothing" "$(grep -c '^save=' <<<"$got")" 0
+check "  ... the summary claims no merge" "$(grep -c 'Recorded the coverage of every test, in' <<<"$got")" 0
+got=$(MERGE=true SHARDS=a run_e2e "")
+check "a merge that works: saves the graph" "$(grep -c '^save=true' <<<"$got")" 1
+check "  ... no recording error" "$(annotation)" 0
 exit $fails
