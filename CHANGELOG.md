@@ -5,6 +5,11 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **Telemetry tells a build file from shared code when every test ran.** Every whole-suite run
+  reported `shared_code` ("code every test depends on changed"), as Auryn sets `run_all_reason`
+  whenever `run_all` is set. The category now comes from the files: `shared_code` when one is
+  source code (or the coverage lags the code under test), `build_file` for a workflow, a lockfile,
+  a manifest or other config. On Auryn's own repository 72 of 117 whole-suite runs were build files.
 - **A recording that fails says so, with the fix.** The quick start runs the action with
   `continue-on-error: true`, so a push whose recording failed (no test runner found; most tests
   failing because the recording ran plain `jest` where the suite needs `--config`; a runner listing
