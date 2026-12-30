@@ -247,4 +247,20 @@ rm "$repo/codecov.yml"
 check "gate: no .github at all: no note" test -z "$(coverage_gate_note "$(mktemp -d)")"
 rm -rf "$repo"
 
+# The summary's footer (run.sh's EXIT trap): last, once, the exit code kept; none without a summary
+foot() {  # $1 = the summary before, $2 = the exit code; prints "<code>|<summary>"
+  local f; f=$(mktemp); printf '%s' "$1" > "$f"
+  local rc=0; GITHUB_STEP_SUMMARY="$f" AURYN_VERSION=1.2.3 AURYN_ACTION_VERSION=v9 bash -c \
+    '. "$1"; trap summary_footer EXIT; exit "$2"' _ "$here/../scripts/report.sh" "$2" || rc=$?
+  printf '%s|%s' "$rc" "$(cat "$f")"; rm -f "$f"
+}
+out=$(foot $'### Auryn test impact\nRecorded.\n' 0)
+check "footer: last line" test "$(tail -1 <<<"$out")" = "<sub>Auryn 1.2.3 · FalkorDB/auryn-test-impact@v9</sub>"
+check "footer: once" test "$(grep -c 'Auryn 1.2.3' <<<"$out")" = 1
+check "footer: exit 0 kept" test "${out%%|*}" = 0
+out=$(foot $'### Auryn test impact\n**The recording failed**\n' 4)
+check "footer: a failure's exit code kept" test "${out%%|*}" = 4
+check "footer: on a failure's summary too" has "$out" "<sub>Auryn 1.2.3"
+check "footer: no summary, no footer" test "$(foot "" 0)" = "0|"
+
 [ "$fails" -eq 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

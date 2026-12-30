@@ -55,6 +55,16 @@ else echo "FAIL outputs: $(cat "$GITHUB_OUTPUT")"; fails=1; fi
 if (cd "$t/repo" && WHEELS="" EMBEDDED=false VERSION="" LANGUAGES="python" "$here/../scripts/install.sh") | grep -q '::warning'; then
   echo "FAIL a warning without auryn-version"; fails=1
 else echo "ok   no warning without auryn-version"; fi
+# The real check (install.sh's own Python) on .dist-info fixtures: Auryn dists off the pin are
+# named, those at it and other packages aren't
+site="$t/site"
+dist() { mkdir -p "$site/$1-$2.dist-info"; printf 'Metadata-Version: 2.1\nName: %s\nVersion: %s\n' "$1" "$2" > "$site/$1-$2.dist-info/METADATA"; }
+dist auryn-core "$pin"; dist auryn_python "$pin"; dist falkordb-auryn 1.0.0; dist auryn-cpp 9.9.9; dist requests 2.0.0; dist Auryn-Go 0.1
+code=$(sed -n "/^  off=\$(\"\$venv\/bin\/python\" -I -c '\$/,/' \"\$pin\")\$/p" "$here/../scripts/install.sh" | sed "1d;\$s/' \"\\\$pin\")\$//")   # (the program between the quotes)
+got=$(python3 -I -S -c "import sys; sys.path[:0] = [sys.argv.pop(1)]
+$code" "$site" "$pin")
+if [ "$got" = "Auryn-Go==0.1 auryn-cpp==9.9.9 falkordb-auryn==1.0.0" ]; then echo "ok   the check names the Auryn dists off the pin, only them"
+else echo "FAIL the check names: '$got'"; fails=1; fi
 # an install holding another Auryn version (a dependency floating) fails the step
 if out=$(cd "$t/repo" && FAKE_OFF="auryn-cpp==9.9.9" WHEELS="" EMBEDDED=false VERSION="" LANGUAGES="cuda" "$here/../scripts/install.sh" 2>&1); then
   echo "FAIL an install off the pin passed"; fails=1

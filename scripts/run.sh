@@ -21,16 +21,6 @@ set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
-# Every step summary this step writes ends with the Auryn that wrote it: the one this release of the
-# action pins (AURYN_VERSION), so a report says which Auryn's selection it is. (An EXIT trap: the
-# step ends on many paths, a failure's too. It keeps the step's exit code.)
-summary_footer() {
-  if [ -n "${AURYN_VERSION:-}" ] && [ -s "${GITHUB_STEP_SUMMARY:-/dev/null}" ]; then
-    printf '\n<sub>Auryn %s · FalkorDB/auryn-test-impact@%s</sub>\n' "$AURYN_VERSION" "${AURYN_ACTION_VERSION:-dev}" \
-      >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-  fi
-}
-trap summary_footer EXIT
 # Opt-in telemetry (ADR 0010; scripts/telemetry.py): one event per step, printed in the log first,
 # 2 s to send and a wall-clock limit in all. It never changes the selection, the outputs or the exit
 # code. Off (the default) does nothing at all: no file, no process, no token request, no network.
@@ -87,6 +77,7 @@ oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
 # shellcheck source=scripts/report.sh
 . "$(dirname "$0")/report.sh"
+trap summary_footer EXIT   # (report.sh) every summary this step writes ends with the Auryn version
 # shellcheck source=scripts/shard.sh
 . "$(dirname "$0")/shard.sh"
 SHARD=${SHARD:-} SHARD_ARGS=${SHARD_ARGS:-} MERGE=${MERGE:-false} SHARDS=${SHARDS:-} JOBS=${JOBS:-}
