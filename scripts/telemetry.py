@@ -265,18 +265,26 @@ def untimed_selected(sel: dict) -> int | None:
 # A source file of a language Auryn parses: a change to one that needs every test is code every
 # test depends on (`shared_code`); any other path there (a workflow, a lockfile, a manifest, a
 # plugin's config) is a build or dependency file (`build_file`).
-_SOURCE = re.compile(r"\.(py|pyx|pxd|js|jsx|mjs|cjs|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|cs|fs|vb|c|h|cc|cpp|cxx|hpp|hh"
-                     r"|cu|cuh|m|mm|rb|php|swift|jl|lean|sh|bash|sql|pls|pkb|pks)$", re.IGNORECASE)
+_SOURCE = re.compile(r"\.(py|pyx|pxd|js|jsx|mjs|cjs|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|cs|fs|vb|c|h|cc|cpp|cxx|c\+\+"
+                     r"|hpp|hh|hxx|h\+\+|ipp|tpp|inl|cu|cuh|m|mm|rb|php|swift|jl|lean|tcl|sh|bash|sql|pls|pkb|pks)$",
+                     re.IGNORECASE)
+# a build script, whatever its suffix: how the project builds or installs, not code its tests run
+_BUILD_SCRIPT = re.compile(r"(^|/)(setup\.py|noxfile\.py|build\.rs|[^/]*\.gradle\.kts|conanfile\.py)$", re.IGNORECASE)
+_ANNOTATION = re.compile(r" \([^()]*\)$")  # tests-for's note after a path: "x.py (its code runs once per process)"
 
 
 def run_all_kind(sel: dict) -> str:
     """Why `tests-for` needs every test, from its run_all entries: `shared_code` when one is
     source code (a file whose code every test runs, a module loaded once per process) or names no
-    file (`(the coverage is of ...)`: code no recorded test runs), else `build_file`. Auryn sets
-    run_all_reason whenever run_all is set, so it can't tell them apart."""
+    file (`(the coverage is of ...)`: code no recorded test runs), else `build_file` (a workflow,
+    a lockfile, a manifest, a build script). Auryn sets run_all_reason whenever run_all is set, so
+    it can't tell them apart."""
     for entry in sel.get("run_all") or ():
-        path = str(entry).split(" (", 1)[0]
-        if not path or path.startswith("(") or (_SOURCE.search(path) and path not in (sel.get("ci_workflow") or ())):
+        entry = str(entry)
+        if entry.startswith("("):
+            return "shared_code"
+        path = _ANNOTATION.sub("", entry)
+        if _SOURCE.search(path) and not _BUILD_SCRIPT.search(path) and path not in (sel.get("ci_workflow") or ()):
             return "shared_code"
     return "build_file"
 
