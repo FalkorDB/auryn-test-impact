@@ -88,9 +88,13 @@ got=$(run_e2e "at $first")
 check "an incremental recording that works: re-recorded, in the summary" "$(grep -c 'Re-recorded the coverage of 1 tests this push changed, of 3' <<<"$got")" 1
 check "  ... no recording error" "$(annotation)" 0
 
+got=$(FAIL_ERR="pytest0: pytest --collect-only exited with code 4:" run_e2e "")
+check "an error ending in a colon: one full stop" "$(grep '^::error' "$e2e/log" | grep -c 'exited with code 4\. Fix: see the Auryn step.s log above the error\. Until then')" 1
+
 got=$(FAIL_ERR="something else: 50% off" run_e2e "")
 check "another error: the step fails" "$(head -1 <<<"$got")" "exit 1"
 check "  ... points at the log" "$(grep '^::error' "$e2e/log" | grep -c "see the Auryn step's log")" 1
+check "  ... no doubled punctuation" "$(grep '^::error' "$e2e/log" | grep -c '\.\.')" 0
 check "  ... a % in it is escaped" "$(grep '^::error' "$e2e/log" | grep -c '50%25 off')" 1
 # shards: a shard job's recording, and the merge job's ingest of them, report a failure the same way
 got=$(SHARD=a FAIL_ERR="pytest: 9 of 10 tests failed -- is this the environment the tests run in?" run_e2e "")

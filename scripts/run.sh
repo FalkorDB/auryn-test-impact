@@ -416,11 +416,11 @@ recording_failed() {  # $1 = Auryn's stderr, $2 = the graph's commit before (emp
     *"lists no tests"*|*"no runner lists any test"*)
       fix="the runner listed no tests: check its \`root\`, \`list\` or \`command\` in $cfg, and that the job installed the test dependencies before the Auryn step; see $doc" ;;
     *)
-      fix="see the Auryn step's log above the error." ;;
+      fix="see the Auryn step's log above the error" ;;
   esac
   if [ -n "$2" ]; then after="$DEFAULT_BRANCH's graph stays at ${2:0:12}, and pull requests keep selecting from it"
   else after="there is no graph yet, so every pull request runs the whole suite until a push records one"; fi
-  first=$(oneline "$first")
+  first=$(oneline "$first"); first=${first%:}   # ("exited with code 4:", its output on the next lines)
   local line="No coverage recorded${first:+: $first}"; [[ $line == *[.?!] ]] || line="$line."
   line=$(oneline "$line Fix: $fix. Until then, $after.")
   echo "::error title=Auryn test impact: the recording failed::${line//%/%25}"
