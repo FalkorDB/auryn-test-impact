@@ -79,7 +79,12 @@ check "  ... in the summary too" "$(grep -c 'give the same command in .auryn/tes
 got=$(FAIL_ERR="integration: the runner lists no tests" run_e2e "at $first")
 check "an incremental recording whose runner lists nothing: the step fails" "$(head -1 <<<"$got")" "exit 1"
 check "  ... the fix: the runner's root or command" "$(grep '^::error' "$e2e/log" | grep -c 'the runner listed no tests')" 1
+check "  ... the summary claims no re-recording" "$(grep -c 'Re-recorded the coverage' <<<"$got")" 0
 check "  ... the graph stays where it was" "$(grep '^::error' "$e2e/log" | grep -c "main's graph stays at ${first:0:12}")" 1
+
+got=$(run_e2e "at $first")
+check "an incremental recording that works: re-recorded, in the summary" "$(grep -c 'Re-recorded the coverage of 1 tests this push changed, of 3' <<<"$got")" 1
+check "  ... no recording error" "$(annotation)" 0
 
 got=$(FAIL_ERR="something else: 50% off" run_e2e "")
 check "another error: the step fails" "$(head -1 <<<"$got")" "exit 1"

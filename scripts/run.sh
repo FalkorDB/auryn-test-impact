@@ -441,13 +441,13 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
     collect "$g" "$2" --path . ${only[@]+"${only[@]}"}
     printf '### Auryn test impact\nRecorded the coverage of every test: %s.\n' "$why" >> "$GITHUB_STEP_SUMMARY"
   else
+    [ -z "${not_code:-}" ] || echo "Not re-recording every test: $not_code, none of it code (full-recording: code)."
+    collect "$g" "$2" --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
+    # (after the recording: one that fails reports only its failure)
     printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
       "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
-    if [ -n "${not_code:-}" ]; then
-      echo "Not re-recording every test: $not_code, none of it code (full-recording: code)."
+    [ -z "${not_code:-}" ] ||
       printf 'Every other test keeps its coverage: %s, none of it code (`full-recording: code`).\n' "$not_code" >> "$GITHUB_STEP_SUMMARY"
-    fi
-    collect "$g" "$2" --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
   fi
   # a push's recording is Auryn's own cost; whole = a full recording
   if [ -n "$why" ]; then
@@ -506,7 +506,7 @@ merge_shards() {
     echo "::error title=Auryn test impact::Shards not merged: can't fetch the graph's commit $2."; exit 1
   fi
   at_head "$g"
-  AURYN_GRAPH="$g" auryn coverage collect --path . --merge "$SHARDS_DIR"
+  collect "$g" "$2" --path . --merge "$SHARDS_DIR"
   local n; n=$(find "$SHARDS_DIR" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
   if [ "$(jq -r .mode <<<"$plan")" = full ]; then
     printf '### Auryn test impact\nRecorded the coverage of every test, in %s shards: %s.\n' "$n" "$(jq -r .why <<<"$plan")" >> "$GITHUB_STEP_SUMMARY"
