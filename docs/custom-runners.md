@@ -26,8 +26,22 @@ run  = "./run_one.sh {id} {coverage_out}" # runs one test, writes its coverage t
 format = "lcov"                           # lcov | cobertura | go
 ```
 
-When no runner is found, the push run fails the job and builds no graph, so pull requests keep
-running the whole suite.
+A detected runner (`kind = "pytest"`, `jest`, `vitest`, `go`, `cargo`, `maven` or `gradle`) runs its
+tool's plain command, from `node_modules/.bin` for Jest and Vitest. A suite that needs flags or a
+config the tool doesn't find on its own gives its command, which replaces the tool's, flags
+included; for example, Jest with a config outside the repository's root:
+
+```toml
+[[runner]]
+kind = "jest"
+command = "npx jest --config scripts/jest/jest.config.js"
+```
+
+When no runner is found, or most of a runner's tests fail while recording (the wrong command or a
+missing dependency), the push run's Auryn step fails and records nothing, so pull requests keep
+running the whole suite (or keep selecting from the previous graph). With the quick start's
+`continue-on-error: true` the job stays green, so the step also writes an error annotation on the
+run's page and a step summary that names the cause and the fix.
 
 If your `.gitignore` ignores `.auryn/`, let this one file through:
 

@@ -52,6 +52,10 @@ one GitHub merged it onto, in a depth-1 checkout too, when the base branch has m
 event's base; and the default branch's graph's commit instead while that graph is behind it (a fake
 compare API answers in a depth-1 checkout; unknown or failing, the wider choice).
 
+`dev/record-test.sh` checks that a push's failed recording (no test runner found, most tests failing,
+a runner listing nothing) still fails the step, and also writes an error annotation and a step summary
+naming the fix, which a green job with `continue-on-error` would otherwise hide.
+
 `dev/heal-test.sh` checks that a cached graph the embedded FalkorDB can't load is set aside (a push
 records a new one, a pull request runs every test), told from a FalkorDB that doesn't start at all;
 and that a push run whose commit is older than the graph's (a re-run) records nothing (git's ancestry,

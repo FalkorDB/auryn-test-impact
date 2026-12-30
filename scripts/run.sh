@@ -391,6 +391,45 @@ decide() {
   from=$(jq -r '.diffed_from // empty' <<<"$sel"); [ -z "$from" ] || since=(--since "$from")
 }
 
+# A recording that fails fails this step, which the quick start's `continue-on-error` hides: the job
+# stays green, and every pull request then runs the whole suite, saying only "no coverage recorded
+# yet". So it says so where it shows: an error annotation on the run's page, and the step summary,
+# each naming the fix. The step still fails (the test step then runs every test).
+# $1 = the graph, $2 = its commit before this run's sync (empty: none yet), then coverage collect's
+# arguments. Auryn's messages still stream to the log; its stderr is also kept for the diagnosis.
+collect() {
+  local g=$1 prev=$2 err="$RUNNER_TEMP/auryn-collect.err" rc=0; shift 2
+  { AURYN_GRAPH="$g" auryn coverage collect "$@" 2>&1 1>&3 3>&- | tee "$err" >&2; } 3>&1 || rc=$?
+  [ "$rc" = 0 ] && return 0
+  recording_failed "$err" "$prev"
+  exit "$rc"
+}
+recording_failed() {  # $1 = Auryn's stderr, $2 = the graph's commit before (empty: none yet)
+  local first fix after cfg=".auryn/tests.toml" doc="https://github.com/FalkorDB/auryn-test-impact/blob/v1/docs/custom-runners.md"
+  # its first error (`error: <runner>: ...`, then click's `Error: ...`), colours stripped
+  first=$(awk '{ gsub(/\033\[[0-9;]*m/, "") } sub(/^(error|Error): /, "") { print; exit }' "$1" 2>/dev/null || true)
+  case "$first" in
+    *"no test runner found"*)
+      fix="Auryn found no test runner in this checkout: name yours in $cfg (\`[[runner]]\` with \`kind = \"pytest\"\`, or a \`command\` runner for any other suite); see $doc" ;;
+    *"tests failed -- is this the environment"*)
+      fix="most tests failed under the recording, which runs the runner's plain command in this job (\`pytest\`, \`jest\`, \`go test\`...). Install what the tests need before the Auryn step; if your suite needs flags or a config (\`jest --config ...\`), give the same command in $cfg (\`command = \"npx jest --config ...\"\` under \`[[runner]]\`, \`kind = \"jest\"\`); see $doc" ;;
+    *"lists no tests"*|*"no runner lists any test"*)
+      fix="the runner listed no tests: check its \`root\`, \`list\` or \`command\` in $cfg, and that the job installed the test dependencies before the Auryn step; see $doc" ;;
+    *)
+      fix="see the Auryn step's log above the error." ;;
+  esac
+  if [ -n "$2" ]; then after="$DEFAULT_BRANCH's graph stays at ${2:0:12}, and pull requests keep selecting from it"
+  else after="there is no graph yet, so every pull request runs the whole suite until a push records one"; fi
+  first=$(oneline "$first")
+  local line="No coverage recorded${first:+: $first}"; [[ $line == *[.?!] ]] || line="$line."
+  line=$(oneline "$line Fix: $fix. Until then, $after.")
+  echo "::error title=Auryn test impact: the recording failed::${line//%/%25}"
+  { printf '### Auryn test impact\n**The recording failed: no coverage was recorded.**'
+    [ -z "$first" ] || printf ' `%s`' "$(oneline "$first" | tr '`' "'")"
+    printf '\n\n- **Fix:** %s\n- Until then, %s.\n- This step failed; with `continue-on-error: true` the job stays green and the test step runs every test.\n' "$fix" "$after"
+  } >> "$GITHUB_STEP_SUMMARY"
+}
+
 record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
   local g=$1
   only=(); for r in $RUNNERS; do only+=(--runner "$r"); done
@@ -399,7 +438,7 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
   local t0; t0=$(now)
   if [ -n "$why" ]; then
     echo "Recording every test's coverage: $why."
-    AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"}
+    collect "$g" "$2" --path . ${only[@]+"${only[@]}"}
     printf '### Auryn test impact\nRecorded the coverage of every test: %s.\n' "$why" >> "$GITHUB_STEP_SUMMARY"
   else
     printf '### Auryn test impact\nRe-recorded the coverage of %s tests this push changed, of %s.\n' \
@@ -408,7 +447,7 @@ record() {  # $1 = the graph, $2 = the commit it was at before this run's sync
       echo "Not re-recording every test: $not_code, none of it code (full-recording: code)."
       printf 'Every other test keeps its coverage: %s, none of it code (`full-recording: code`).\n' "$not_code" >> "$GITHUB_STEP_SUMMARY"
     fi
-    AURYN_GRAPH="$g" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
+    collect "$g" "$2" --path . ${only[@]+"${only[@]}"} --tests "$list" ${since[@]+"${since[@]}"}
   fi
   # a push's recording is Auryn's own cost; whole = a full recording
   if [ -n "$why" ]; then
@@ -436,13 +475,13 @@ record_shard() {
   rm -rf "$SHARD_DIR"; mkdir -p "$SHARD_DIR"
   if [ -n "$why" ]; then
     echo "Shard $SHARD: recording every test's coverage: $why."
-    PYTEST_ADDOPTS="$addopts" auryn coverage collect --path . ${only[@]+"${only[@]}"} --save "$SHARD_DIR"
+    PYTEST_ADDOPTS="$addopts" collect "$g" "$prev" --path . ${only[@]+"${only[@]}"} --save "$SHARD_DIR"
     printf '### Auryn test impact: shard %s\nRecorded the coverage of every test of this shard: %s.\n' "$SHARD" "$why" >> "$GITHUB_STEP_SUMMARY"
   else
     # every shard is given the push's whole selection: Auryn runs the part this shard lists (none: a
     # recording of no test, which the merge takes), and the merge refuses differing selections
     echo "Shard $SHARD: re-recording the coverage of this shard's tests of the $(wc -l < "$list" | tr -d ' ') this push changed."
-    PYTEST_ADDOPTS="$addopts" auryn coverage collect --path . ${only[@]+"${only[@]}"} --tests "$list" \
+    PYTEST_ADDOPTS="$addopts" collect "$g" "$prev" --path . ${only[@]+"${only[@]}"} --tests "$list" \
       ${since[@]+"${since[@]}"} --save "$SHARD_DIR"
     printf '### Auryn test impact: shard %s\nRe-recorded this shard'"'"'s part of the %s tests this push changed, of %s.\n' \
       "$SHARD" "$(wc -l < "$list" | tr -d ' ')" "$(jq .known_tests <<<"$sel")" >> "$GITHUB_STEP_SUMMARY"
@@ -557,7 +596,7 @@ case "$EVENT:$EVENT_ACTION" in
     $unloadable && everything "the cached graph of $DEFAULT_BRANCH couldn't be loaded (an older Auryn or FalkorDB reading a newer one's, or a damaged save). The next push to $DEFAULT_BRANCH records a new one." \
       "the cached graph couldn't be loaded" graph_unloadable
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
-      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, see its Auryn step's log (no test runner found?)." \
+      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, its recording failed: its run's summary names the cause and the fix." \
         "no coverage recorded yet" no_recording
     fi
     # A fresh copy every run: the default branch's coverage may have been recorded again since the
