@@ -596,7 +596,7 @@ case "$EVENT:$EVENT_ACTION" in
     $unloadable && everything "the cached graph of $DEFAULT_BRANCH couldn't be loaded (an older Auryn or FalkorDB reading a newer one's, or a damaged save). The next push to $DEFAULT_BRANCH records a new one." \
       "the cached graph couldn't be loaded" graph_unloadable
     if ! exists "$pr_graph" && { $embedded || ! exists "$main_graph"; }; then
-      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, its recording failed: its run's summary names the cause and the fix." \
+      everything "no graph for $DEFAULT_BRANCH yet, or its cache entry expired. A push to $DEFAULT_BRANCH builds it: if one already ran, its recording may have failed: see that run's summary for the cause and the fix." \
         "no coverage recorded yet" no_recording
     fi
     # A fresh copy every run: the default branch's coverage may have been recorded again since the
