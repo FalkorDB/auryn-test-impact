@@ -1,19 +1,28 @@
 # Other languages
 
-Keep your own setup steps and change the test command of the [quick start](../README.md#quick-start).
-Test ids differ per runner, so the command turns them into that runner's arguments.
+Start from the [quick start](../README.md#quick-start) and keep its trigger, permissions,
+concurrency group and Auryn's step. Swap its Python setup for your language's, and its
+`Run the tests` step for the one below, `env:` included: the step reads `ALL` and `TESTS_FILE`
+from Auryn's outputs. Test ids differ per runner, so each step turns them into that runner's
+arguments. With no `TESTS_FILE` (the `env:` line left out), the step fails instead of running
+nothing.
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
 
 ```yaml
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 ```
 
 ```yaml
+      - name: Run the tests
+        env:
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}   # a failure: every test
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
         run: |
           if [ "$ALL" = true ]; then go test ./...
+          elif [ ! -s "${TESTS_FILE:?not set: add TESTS_FILE to the env}" ]; then echo "No tests affected."
           else
             for pkg in $(sed 's/::.*//' "$TESTS_FILE" | sort -u); do
               names=$(grep "^$pkg::" "$TESTS_FILE" | sed 's/.*:://' | paste -sd'|' -)
@@ -32,8 +41,13 @@ Test ids differ per runner, so the command turns them into that runner's argumen
 ```
 
 ```yaml
+      - name: Run the tests
+        env:
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}   # a failure: every test
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
         run: |
           if [ "$ALL" = true ]; then cargo test --workspace
+          elif [ ! -s "${TESTS_FILE:?not set: add TESTS_FILE to the env}" ]; then echo "No tests affected."
           else sed 's/.*:://' "$TESTS_FILE" | sort -u | xargs -r cargo test --workspace --; fi
 ```
 
@@ -47,7 +61,7 @@ A test is a whole test **file**. Install your dependencies first: the action use
 `@vitest/coverage-v8`.
 
 ```yaml
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -55,15 +69,36 @@ A test is a whole test **file**. Install your dependencies first: the action use
 ```
 
 ```yaml
-        run: |   # Jest
+      - name: Run the tests (Jest)
+        env:
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}   # a failure: every test
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
+        run: |
           if [ "$ALL" = true ]; then npx jest
+          elif [ ! -s "${TESTS_FILE:?not set: add TESTS_FILE to the env}" ]; then echo "No tests affected."
           else xargs -r -d '\n' -a "$TESTS_FILE" npx jest --runTestsByPath; fi
 ```
 
 ```yaml
-        run: |   # Vitest
+      - name: Run the tests (Vitest)
+        env:
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}   # a failure: every test
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
+        run: |
           if [ "$ALL" = true ]; then npx vitest run
+          elif [ ! -s "${TESTS_FILE:?not set: add TESTS_FILE to the env}" ]; then echo "No tests affected."
           else xargs -r -d '\n' -a "$TESTS_FILE" npx vitest run; fi
+```
+
+**A config outside the repository's root** (`jest --config scripts/jest/jest.config.js`, or flags
+your `npm test` passes): add the same flags to both commands above, and tell Auryn's recording,
+which otherwise runs plain `jest` (or `vitest`) and finds the default config, in
+`.auryn/tests.toml`:
+
+```toml
+[[runner]]
+kind = "jest"                                        # or vitest
+command = "npx jest --config scripts/jest/jest.config.js"   # replaces the tool, flags included
 ```
 </details>
 
@@ -73,7 +108,7 @@ JUnit 5 tests (any JUnit Platform engine; JUnit 4 through `junit-vintage-engine`
 Auryn adds JaCoCo's agent and its own to the test JVMs; your build needs no change.
 
 ```yaml
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21        # the JDK your build already uses
@@ -84,7 +119,12 @@ The ids become `-Dtest=org.ex.FooTest#a+b,org.ex.FooTest$Inner#c` (Maven) or `--
 (Gradle). The package comes from each test file's `package` line:
 
 ```yaml
+      - name: Run the tests
+        env:
+          ALL: ${{ steps.auryn.outcome != 'success' || steps.auryn.outputs.run-all != 'false' }}   # a failure: every test
+          TESTS_FILE: ${{ steps.auryn.outputs.tests-file }}
         run: |
+          [ "$ALL" = true ] || : "${TESTS_FILE:?not set: add TESTS_FILE to the env}"
           ids() {  # path::Outer::Inner::method -> org.ex.Outer$Inner and method
             awk -F'::' -v fmt="$1" 'NF >= 3 {
               if (!($1 in pkg)) { pkg[$1] = ""

@@ -51,6 +51,11 @@ This file lists what is merged and not yet released.
   deleted the newer one. A push run whose commit is an ancestor of the graph's now records nothing
   (its tests still run), and the cleanup deletes only entries whose commit is this run's or an
   ancestor of it (GitHub's compare API; unknown: kept).
+- Docs: each language in `docs/languages.md` is a complete test step, its `env:` included. The Go,
+  Rust, Jest, Vitest and Java commands read `$TESTS_FILE`, which the quick start never set, so a
+  copied command ran no test and passed; they now set it from `tests-file`, and stop with an error
+  when it is missing. Jest or Vitest with a config outside the root: give the recording the same
+  command in `.auryn/tests.toml` (`command =`). Setup actions at their current majors.
 - Docs: a change to a CI workflow file runs the whole suite (Auryn 1.15.4+); a base branch changed after the run (the `edited` type); the telemetry
   snippet checks out with `fetch-depth: 0`, which the post-merge check needs.
 
