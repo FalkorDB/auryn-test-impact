@@ -60,10 +60,10 @@ permissions:
   actions: write                              # ← Auryn keeps its graph in the Actions cache
   pull-requests: write                        # ← a short comment on each pull request
 
-concurrency:                                  # ← pushes take turns (they update the graph); a new
-                                              #   push to a pull request cancels its outdated run
-                                              #   (merge queue groups: see Recipes)
-  group: tests-${{ github.ref }}
+concurrency:                                  # ← a new push to a pull request cancels its outdated
+                                              #   run; each push to main runs on its own, never
+                                              #   cancelled (merge queue groups: see Recipes)
+  group: tests-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -101,6 +101,12 @@ failing test still fails the job. Ids that don't fit the job's checkout never pa
 (Auryn 1.15.4+): when none of the selected paths exists (a container built from a subfolder), every
 test runs. Keep your usual pytest options and paths: the plugin
 narrows what they collect.
+
+Each push to the default branch gets a concurrency group of its own. In a shared one
+(`tests-${{ github.ref }}`), GitHub keeps one pending run and cancels the one before it, even without
+`cancel-in-progress`, so the middle run of three quick merges would be dropped, its full suite with
+it. Two pushes' recordings may now overlap: each records its own commit, and the next push catches
+up from the graph saved last.
 
 **2. Merge it.** The first push records the coverage of every test, one at a time, so it takes
 longer than your usual suite (add `pytest-xdist` to the install and it uses every core). It happens once:
@@ -263,8 +269,8 @@ a maintainer has chosen to merge, and its tests run with the permissions you gav
 contributors' code reaches the queue before you'd trust it on a push, run the tests in a job of
 their own with `permissions: contents: read`, and keep the write scopes in the job that selects.
 
-Keep the quick start's concurrency group, `tests-${{ github.ref }}`: each queue group runs on its
-own `gh-readonly-queue/...` branch, so groups never wait on or cancel each other. A group shared by
+Keep the quick start's concurrency group: a queue group's `github.ref` is its own
+`gh-readonly-queue/...` branch, so groups never wait on or cancel each other. A group shared by
 queue runs (say, the workflow's name alone) would: GitHub keeps one pending run per group and
 cancels the one before, even without `cancel-in-progress`, and a cancelled check drops its group
 from the queue. In the [several test jobs](#recipes) recipe, run both jobs on `merge_group` too,

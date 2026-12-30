@@ -17,6 +17,14 @@ deleted when it closes; a merge queue group gets `<graph>__mq-<commit>-<run>`, d
 tests are selected (or an hour later, if the run dies first). Pull requests from forks get no secrets, so they can't reach a
 password-protected instance (they run the whole suite).
 
+**Pushes take turns on a server.** Each push run records into a staging copy of the graph that every
+push run shares, so two at once would write into the same copy. Keep pushes to the default branch in
+one concurrency group, as the [shards recipe](../README.md#recipes) does: record in a workflow of its
+own for pushes, with `concurrency: { group: auryn-record, cancel-in-progress: false }`, and skip
+Auryn's step on pushes in the test workflow (`if: github.event_name != 'push'`). The test workflow
+keeps the quick start's group, which never cancels a push's tests. A push whose recording waits is
+not lost: the next recording covers every change since the last graph.
+
 <details><summary>Changing the installed language plugins</summary>
 
 When a language's plugin is no longer installed, the graph keeps that language's nodes. If its

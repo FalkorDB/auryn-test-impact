@@ -60,6 +60,11 @@ This file lists what is merged and not yet released.
   close and reopen it. The README's `edited` recipe is gone: on an edit that doesn't change the
   base, it skipped the test job, and the skipped job's check reported success over the failed one,
   so editing the title made a red pull request mergeable (reproduced with a required check).
+- Docs: the quick start's concurrency group no longer cancels pushes to the default branch. GitHub
+  keeps one pending run per group, so with three quick merges the middle push's run was cancelled,
+  full suite included; each push now gets a group of its own (`github.sha`), and pull requests keep
+  cancelling their outdated runs. With your own FalkorDB, record in a workflow of its own so pushes
+  still take turns.
 - Docs: a change to a CI workflow file runs the whole suite (Auryn 1.15.4+); the telemetry
   snippet checks out with `fetch-depth: 0`, which the post-merge check needs.
 
