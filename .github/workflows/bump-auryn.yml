@@ -1,0 +1,72 @@
+# Each release of the action pins one Auryn version (AURYN_VERSION). When PyPI has a newer Auryn,
+# open a pull request that pins it; a release of the action then ships it (README: Auryn versions).
+# Polls PyPI, so it needs no token beyond this repository's own. Auryn's release can also start it
+# early with a repository_dispatch (type auryn-released), given a token that may.
+name: Bump Auryn
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+  repository_dispatch:
+    types: [auryn-released]
+
+permissions: {}
+
+concurrency:
+  group: bump-auryn
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write        # the bump branch
+      pull-requests: write   # its pull request
+    steps:
+      - name: Open a pull request when PyPI has a newer Auryn
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+          main=$(gh api "repos/$REPO/branches/main" --jq .commit.sha)
+          pinned=$(gh api "repos/$REPO/contents/AURYN_VERSION?ref=$main" --jq .content | base64 -d | tr -d '[:space:]')
+          is_version "$pinned" || { echo "::error::AURYN_VERSION on main holds '$pinned'"; exit 1; }
+          # the newest final release of the umbrella dist (a release publishes every dist at one version)
+          meta=$(curl -fsS --retry 3 --max-time 30 https://pypi.org/pypi/falkordb-auryn/json)
+          latest=$(jq -r '.info.version' <<<"$meta")
+          is_version "$latest" || { echo "PyPI's latest is '$latest', not a final release: nothing to do."; exit 0; }
+          newest=$(printf '%s\n%s\n' "$pinned" "$latest" | sort -V | tail -1)
+          if [ "$latest" = "$pinned" ] || [ "$newest" != "$latest" ]; then
+            echo "AURYN_VERSION is $pinned; PyPI's latest is $latest: nothing to do."; exit 0
+          fi
+          # every Auryn dist the action can install must be on PyPI at it (a release publishes them
+          # one by one): the core and each plugin the umbrella requires
+          dists=$(jq -r --arg v "$latest" '.info.requires_dist[] | select(test("^auryn-[a-z0-9-]+(\\[[^]]*\\])?==" + $v + "($|;)")) | sub("[\\[=].*"; "")' <<<"$meta" | sort -u)
+          [ -n "$dists" ] || { echo "::error::falkordb-auryn $latest lists no auryn-* dists at $latest"; exit 1; }
+          for d in $dists; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 --max-time 30 "https://pypi.org/pypi/$d/$latest/json")
+            [ "$code" = 200 ] || { echo "$d $latest is not on PyPI yet (HTTP $code): trying again next time."; exit 0; }
+          done
+          branch="bump-auryn-$latest"
+          if [ -n "$(gh pr list -R "$REPO" --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A pull request for $branch exists already."; exit 0
+          fi
+          if ! gh api "repos/$REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$main" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$REPO/git/refs/heads/$branch" -f sha="$main" -F force=true >/dev/null
+          fi
+          put() {  # $1 = path, $2 = its new content, $3 = the commit message
+            local sha; sha=$(gh api "repos/$REPO/contents/$1?ref=$branch" --jq .sha)
+            gh api -X PUT "repos/$REPO/contents/$1" -f branch="$branch" -f sha="$sha" -f message="$3" \
+              -f content="$(printf '%s' "$2" | base64 -w0)" >/dev/null
+          }
+          put AURYN_VERSION "$latest"$'\n' "Pin Auryn $latest"
+          changelog=$(gh api "repos/$REPO/contents/CHANGELOG.md?ref=$branch" --jq .content | base64 -d)
+          entry="- **Auryn $latest.** This release of the action runs Auryn $latest (was $pinned): [Auryn's release notes](https://github.com/FalkorDB/Auryn/releases/tag/v$latest)."
+          changelog=$(awk -v e="$entry" '{ print } /^## Unreleased$/ && !done { getline; print; print e; done = 1 }' <<<"$changelog")
+          put CHANGELOG.md "$changelog"$'\n' "Changelog: Auryn $latest"
+          gh pr create -R "$REPO" --base main --head "$branch" --title "Pin Auryn $latest" --body \
+            "PyPI has Auryn $latest (every dist the action installs is published). This pins it in place of $pinned. A release of the action ships it: \`@v1\` users get Auryn $latest from that release on."

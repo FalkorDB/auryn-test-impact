@@ -5,6 +5,15 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **Each release of the action pins its Auryn version.** The action installed the latest Auryn on
+  PyPI (at least 1.4.0), so the same action version could run a different Auryn from one day to the
+  next. Now each release runs one Auryn, which it pins (`AURYN_VERSION`): Auryn's core and every
+  plugin it installs at that version, and the install fails if anything else in its virtualenv
+  carries another Auryn version. This release pins Auryn 1.15.8. Every job summary ends with the
+  Auryn version and the action's. `@v1` gets newer Auryn versions as new releases of the action pin
+  them. The cached graph is kept across Auryn versions, as before: the newer Auryn moves it on.
+- **The `auryn-version` input is deprecated and ignored.** A run that sets it gets a warning naming
+  the Auryn it runs instead. To run an older Auryn, use the release of the action that pins it.
 - **Telemetry tells a build file from shared code when every test ran.** Every whole-suite run
   reported `shared_code` ("code every test depends on changed"), as Auryn sets `run_all_reason`
   whenever `run_all` is set. The category now comes from the files: `shared_code` when one is

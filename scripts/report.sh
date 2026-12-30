@@ -39,6 +39,16 @@ headline() {  # "186 / 1,240 tests selected (85% not run)", or "(whole suite: wh
 
 uncovered_count() { [ -n "$sel" ] && jq '(.uncovered // []) | length' <<<"$sel" || echo 0; }
 
+# The last line of every step summary run.sh writes (an EXIT trap: the step ends on many paths, a
+# failure's too): the Auryn that wrote it, the one this release of the action pins (AURYN_VERSION).
+# Nothing when the step wrote no summary. Keeps the step's exit code.
+summary_footer() {
+  if [ -n "${AURYN_VERSION:-}" ] && [ -s "${GITHUB_STEP_SUMMARY:-/dev/null}" ]; then
+    printf '\n<sub>Auryn %s · FalkorDB/auryn-test-impact@%s</sub>\n' "$AURYN_VERSION" "${AURYN_ACTION_VERSION:-dev}" \
+      >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
+}
+
 render_summary() {
   local n
   echo "### Auryn test impact"

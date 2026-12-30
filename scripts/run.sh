@@ -77,6 +77,7 @@ oneline() { tr '\r\n' '  ' <<<"$1" | sed 's/ *$//'; }
 embedded=false; [ -z "$FDB_HOST" ] && embedded=true
 # shellcheck source=scripts/report.sh
 . "$(dirname "$0")/report.sh"
+trap summary_footer EXIT   # (report.sh) every summary this step writes ends with the Auryn version
 # shellcheck source=scripts/shard.sh
 . "$(dirname "$0")/shard.sh"
 SHARD=${SHARD:-} SHARD_ARGS=${SHARD_ARGS:-} MERGE=${MERGE:-false} SHARDS=${SHARDS:-} JOBS=${JOBS:-}
@@ -86,13 +87,13 @@ if [ -n "$SHARD" ] || [ "$MERGE" = true ]; then
   case "$EVENT" in push|schedule|workflow_dispatch) ;;
     *) echo "Shard and merge jobs record on the default branch; nothing to do on $EVENT."; exit 0 ;; esac
   case "$(auryn coverage collect --help 2>/dev/null || true)" in *--merge*) ;;
-    *) echo "::error title=Auryn test impact::Recording in shards needs Auryn 1.9.11 or newer (auryn-version)."; exit 1 ;; esac
+    *) echo "::error title=Auryn test impact::Recording in shards needs Auryn 1.9.11 or newer (the auryn-wheels given)."; exit 1 ;; esac
 fi
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
-# an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
+# an older Auryn, from auryn-wheels, has no --no-agents and registers them, harmlessly, in the job)
 agents=(); case "$(auryn install --help 2>/dev/null || true)" in *--no-agents*) agents=(--no-agents) ;; esac
 # Embedded: whether the cached graph loads. One the embedded FalkorDB refuses (an RDB a newer
-# FalkorDB wrote, read after an auryn-version pin or a downgrade; a truncated save) would fail every
+# FalkorDB wrote, read by an older release of the action, which pins an older Auryn; a truncated save) would fail every
 # run, and the cache would hand the same entry to the next one: each restore keeps it from expiring.
 # "This graph can't be loaded" is told from any other failure by starting again without it: when an
 # empty database starts, the graph was the problem. Then a push records every test into a new graph

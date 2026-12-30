@@ -50,7 +50,7 @@ inputs:
     description: Python 3.12+ for Auryn's own virtualenv. uv downloads one if this isn't 3.12+.
     default: python3
   auryn-version:
-    description: Auryn version from PyPI (empty = the latest, at least 1.4.0).
+    description: "Deprecated and ignored (a warning says so): each release of the action runs the Auryn version it pins (AURYN_VERSION in the action's repository, shown in the job summary). To run another Auryn, use the action release that pins it."
     default: ""
   languages:
     description: >
@@ -152,7 +152,7 @@ runs:
       shell: bash
       env:
         PY: ${{ inputs.python }}
-        VERSION: ${{ inputs.auryn-version }}
+        VERSION: ${{ inputs.auryn-version }}   # (deprecated: only warned about)
         WHEELS: ${{ inputs.auryn-wheels }}
         LANGUAGES: ${{ inputs.languages }}
         EMBEDDED: ${{ inputs.falkordb-host == '' }}
@@ -170,6 +170,11 @@ runs:
     # test depends on, and keep those flags; 3: graphs from the full install keep the nodes of plugins
     # the lean install leaves out). The plugin set follows (bash.typescript): a graph built with
     # another set keeps the nodes of a language no plugin now cleans up, so it is not reused.
+    # The Auryn version (AURYN_VERSION, pinned per action release) is not in the key, on purpose: a
+    # newer Auryn reads an older one's graph and moves it on, so an action release that pins a newer
+    # Auryn keeps the default branch's graph and its coverage; the next push saves the newer Auryn's
+    # graph under a new key (every save's key is new). When it can't (an older one's graph must not
+    # be reused), the number after auryn-graph- goes up in the same release.
     - name: Restore the graph
       id: restore
       if: inputs.falkordb-host == '' && github.event.action != 'closed'
@@ -226,6 +231,7 @@ runs:
         TELEMETRY_ENDPOINT: ${{ inputs.telemetry-endpoint }}
         TELEMETRY_HEADERS: ${{ inputs.telemetry-headers }}
         AURYN_ACTION_VERSION: ${{ github.action_ref }}
+        AURYN_VERSION: ${{ steps.install.outputs.version }}   # the pinned Auryn: the summary's footer, telemetry
         AURYN_LANGUAGES: ${{ steps.install.outputs.plugins }}
         AURYN_RUNNERS: ${{ inputs.runners }}
       run: '"$GITHUB_ACTION_PATH/scripts/run.sh"'

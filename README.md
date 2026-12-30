@@ -149,8 +149,8 @@ action runs more:
   depends on changes, the change affects 90% of the tests or more, there's no graph yet, or the
   action fails.
 - **A config or data file in a subfolder** runs every test under that folder.
-- **A graph the cache can't load** (one a newer Auryn or FalkorDB saved, read after a downgrade or
-  an `auryn-version` pin; a damaged save) is set aside: a pull request runs the whole suite ("the
+- **A graph the cache can't load** (one a newer Auryn or FalkorDB saved, read after moving back to
+  an older release of the action; a damaged save) is set aside: a pull request runs the whole suite ("the
   cached graph couldn't be loaded"), and the next push records every test into a new graph.
 - **The graph never moves back:** a push run whose commit is older than the graph's ("Re-run all
   jobs" on an older push, after a newer one saved) records nothing, and the cleanup never deletes
@@ -415,7 +415,24 @@ pull requests keep getting their comment from the action itself; the second work
 ```yaml
         uses: FalkorDB/auryn-test-impact@<the release's commit SHA>  # v1.x.y
 ```
+
+That pins Auryn too: see [Auryn versions](#auryn-versions).
 </details>
+
+### Auryn versions
+
+Each release of the action runs one Auryn version, which it pins: Auryn's core and every plugin it
+installs, from PyPI, at that version (the `AURYN_VERSION` file at the release's commit). You don't choose
+Auryn's version: the action's version decides it, and each release is tested with the Auryn it ships.
+
+- **Which one:** every job summary ends with it (`Auryn 1.15.8 · FalkorDB/auryn-test-impact@v1`),
+  the install step's log says it, and each [release](https://github.com/FalkorDB/auryn-test-impact/releases)'s
+  notes name it.
+- **Newer Auryn versions** come with new releases of the action: `@v1` moves to each, so it gets
+  them as they are released; a SHA pin gets them when Dependabot (or you) moves it to a newer release.
+- The graph recorded by an older Auryn is kept: the next run's Auryn moves it on.
+- The `auryn-version` input is deprecated and ignored: a run that sets it gets a warning naming the
+  Auryn it runs. To run an older Auryn, use the release of the action that pins it.
 
 ## Inputs and outputs
 
@@ -435,7 +452,6 @@ All inputs are optional.
 | `languages` | detected | Auryn language plugins to install, e.g. `typescript` or `python rust` |
 | `default-branch` | the repository's | The branch whose graph pull requests start from |
 | `graph` | `owner/repo` | The graph's name (and its cache key's) |
-| `auryn-version` | latest | Pin an Auryn version |
 | `python` | `python3` | Python 3.12+ for Auryn itself; one is downloaded if it's older |
 | `github-token` | `github.token` | Cleans up old cache entries and posts the comment |
 | `falkordb-host`, `-port`, `-username`, `-password`, `-ssl`, `pr-graph-ttl` | | [Your own FalkorDB](docs/own-falkordb.md) instead of the cache |
