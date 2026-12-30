@@ -4,8 +4,8 @@ Start from the [quick start](../README.md#quick-start) and keep its trigger, per
 concurrency group and Auryn's step. Swap its Python setup for your language's, and its
 `Run the tests` step for the one below, `env:` included: the step reads `ALL` and `TESTS_FILE`
 from Auryn's outputs. Test ids differ per runner, so each step turns them into that runner's
-arguments. With no `TESTS_FILE` (the `env:` line left out), the step fails instead of running
-nothing.
+arguments. When Auryn selected tests and `TESTS_FILE` isn't set (the `env:` line left out), the
+step fails instead of running nothing; the whole-suite path (`ALL` is `true`) doesn't read it.
 
 <details><summary><b>Go</b>: test ids are <code>package/dir::TestName</code></summary>
 
@@ -90,8 +90,8 @@ A test is a whole test **file**. Install your dependencies first: the action use
           else xargs -r -d '\n' -a "$TESTS_FILE" npx vitest run; fi
 ```
 
-**A config outside the repository's root** (`jest --config scripts/jest/jest.config.js`, or flags
-your `npm test` passes): add the same flags to both commands above, and tell Auryn's recording,
+**A config Jest or Vitest doesn't find on its own** (one in a subfolder,
+`jest --config scripts/jest/jest.config.js`, or flags your `npm test` passes): add the same flags to both commands above, and tell Auryn's recording,
 which otherwise runs plain `jest` (or `vitest`) and finds the default config, in
 `.auryn/tests.toml`:
 
