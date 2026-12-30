@@ -21,6 +21,16 @@ set -euo pipefail
 
 export AURYN_HOME="$RUNNER_TEMP/auryn-home" AURYN_AUTO_INSTALL=0 AURYN_EMBED=0
 out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
+# Every step summary this step writes ends with the Auryn that wrote it: the one this release of the
+# action pins (AURYN_VERSION), so a report says which Auryn's selection it is. (An EXIT trap: the
+# step ends on many paths, a failure's too. It keeps the step's exit code.)
+summary_footer() {
+  if [ -n "${AURYN_VERSION:-}" ] && [ -s "${GITHUB_STEP_SUMMARY:-/dev/null}" ]; then
+    printf '\n<sub>Auryn %s · FalkorDB/auryn-test-impact@%s</sub>\n' "$AURYN_VERSION" "${AURYN_ACTION_VERSION:-dev}" \
+      >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
+}
+trap summary_footer EXIT
 # Opt-in telemetry (ADR 0010; scripts/telemetry.py): one event per step, printed in the log first,
 # 2 s to send and a wall-clock limit in all. It never changes the selection, the outputs or the exit
 # code. Off (the default) does nothing at all: no file, no process, no token request, no network.
@@ -86,13 +96,13 @@ if [ -n "$SHARD" ] || [ "$MERGE" = true ]; then
   case "$EVENT" in push|schedule|workflow_dispatch) ;;
     *) echo "Shard and merge jobs record on the default branch; nothing to do on $EVENT."; exit 0 ;; esac
   case "$(auryn coverage collect --help 2>/dev/null || true)" in *--merge*) ;;
-    *) echo "::error title=Auryn test impact::Recording in shards needs Auryn 1.9.11 or newer (auryn-version)."; exit 1 ;; esac
+    *) echo "::error title=Auryn test impact::Recording in shards needs Auryn 1.9.11 or newer (the auryn-wheels given)."; exit 1 ;; esac
 fi
 # Set up Auryn for this job only: its agents' configs on the runner are left alone (1.2.0+;
-# an older pinned auryn-version has no --no-agents and registers them, harmlessly, in the job)
+# an older Auryn, from auryn-wheels, has no --no-agents and registers them, harmlessly, in the job)
 agents=(); case "$(auryn install --help 2>/dev/null || true)" in *--no-agents*) agents=(--no-agents) ;; esac
 # Embedded: whether the cached graph loads. One the embedded FalkorDB refuses (an RDB a newer
-# FalkorDB wrote, read after an auryn-version pin or a downgrade; a truncated save) would fail every
+# FalkorDB wrote, read by an older release of the action, which pins an older Auryn; a truncated save) would fail every
 # run, and the cache would hand the same entry to the next one: each restore keeps it from expiring.
 # "This graph can't be loaded" is told from any other failure by starting again without it: when an
 # empty database starts, the graph was the problem. Then a push records every test into a new graph

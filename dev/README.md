@@ -81,6 +81,16 @@ arguments or a hanging GitHub API end in a warning and exit 0, in bounded time.
 `dev/tidy-test.sh` checks which graph cache entries `scripts/tidy.sh` deletes, against a stubbed
 cache API: only the ones saved before the run's own, so two overlapping runs never leave none.
 
+## The Auryn version
+
+`AURYN_VERSION` (one line) is the Auryn this version of the action installs: `scripts/install.sh`
+pins `auryn-core` and every plugin to it, and fails when anything else in the virtualenv carries
+another Auryn version. `auryn-wheels` (development) installs the wheels given instead. When PyPI has a
+newer Auryn, `.github/workflows/bump-auryn.yml` (hourly, or run it by hand) opens a pull request
+that pins it, once every dist the action can install is published. Merging it changes nothing for
+users until a release: tag it (a minor version for a new Auryn), publish the GitHub release (its notes
+name the Auryn), and move `v1`.
+
 ## Limits of act
 
 act's runner image is a smaller Ubuntu than GitHub's, and the event payload is the hand-written
