@@ -335,6 +335,8 @@ check "run all: an entry naming no file (the coverage lags) is shared code" "$(k
 check "run all: a path holding parentheses keeps them" "$(kind '{"run_all": ["src (legacy)/settings.py (its code runs once per process)"], "run_all_reason": "x"}')" shared_code
 check "run all: Tcl and C++ headers are source" "$(kind '{"run_all": ["lib/x.tcl"], "run_all_reason": "x"}')$(kind '{"run_all": ["inc/a.hxx"], "run_all_reason": "x"}')" shared_codeshared_code
 check "run all: a build script is a build file" "$(kind '{"run_all": ["setup.py", "app/build.gradle.kts", "crate/build.rs"], "run_all_reason": "x"}')" build_file
+check "run all: PL/SQL sources are source" "$(kind '{"run_all": ["db/proc.prc"], "run_all_reason": "x"}')" shared_code
+check "run all: a runner's or bundler's config is a build file" "$(kind '{"run_all": ["jest.config.js", "web/vitest.config.ts", "karma.conf.js"], "run_all_reason": "x"}')" build_file
 check "run all: none" "$(kind '{"run_all": [], "known_tests": 0}')" no_recording
 check "run.sh leaves the category to telemetry.py" "$(grep -c "why_kind=shared_code" "$here/../scripts/run.sh")" 0
 

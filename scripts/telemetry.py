@@ -266,10 +266,12 @@ def untimed_selected(sel: dict) -> int | None:
 # test depends on (`shared_code`); any other path there (a workflow, a lockfile, a manifest, a
 # plugin's config) is a build or dependency file (`build_file`).
 _SOURCE = re.compile(r"\.(py|pyx|pxd|js|jsx|mjs|cjs|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|cs|fs|vb|c|h|cc|cpp|cxx|c\+\+"
-                     r"|hpp|hh|hxx|h\+\+|ipp|tpp|inl|cu|cuh|m|mm|rb|php|swift|jl|lean|tcl|sh|bash|sql|pls|pkb|pks)$",
+                     r"|hpp|hh|hxx|h\+\+|ipp|tpp|inl|cu|cuh|m|mm|rb|php|swift|jl|lean|tcl|sh|bash|sql|pls|pkb|pks|prc|fnc|trg|tps|tpb|plb|pck|pkg)$",
                      re.IGNORECASE)
 # a build script, whatever its suffix: how the project builds or installs, not code its tests run
-_BUILD_SCRIPT = re.compile(r"(^|/)(setup\.py|noxfile\.py|build\.rs|[^/]*\.gradle\.kts|conanfile\.py)$", re.IGNORECASE)
+# (a test runner's or bundler's config too: `jest.config.js`, `vitest.config.ts`, `karma.conf.js`)
+_BUILD_SCRIPT = re.compile(r"(^|/)(setup\.py|noxfile\.py|build\.rs|[^/]*\.gradle\.kts|conanfile\.py"
+                           r"|[^/]+\.(config|conf)\.[cm]?[jt]s|[Gg]runtfile\.[cm]?[jt]s|gulpfile\.[cm]?[jt]s)$", re.IGNORECASE)
 _ANNOTATION = re.compile(r" \([^()]*\)$")  # tests-for's note after a path: "x.py (its code runs once per process)"
 
 
