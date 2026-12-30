@@ -56,7 +56,11 @@ This file lists what is merged and not yet released.
   copied command ran no test and passed; they now set it from `tests-file`, and stop with an error
   when it is missing. Jest or Vitest with a config it doesn't find on its own (a subfolder's): give the recording the same
   command in `.auryn/tests.toml` (`command =`). Setup actions at their current majors.
-- Docs: a change to a CI workflow file runs the whole suite (Auryn 1.15.4+); a base branch changed after the run (the `edited` type); the telemetry
+- Docs: a base branch changed after the run is a documented limitation: push to the pull request, or
+  close and reopen it. The README's `edited` recipe is gone: on an edit that doesn't change the
+  base, it skipped the test job, and the skipped job's check reported success over the failed one,
+  so editing the title made a red pull request mergeable (reproduced with a required check).
+- Docs: a change to a CI workflow file runs the whole suite (Auryn 1.15.4+); the telemetry
   snippet checks out with `fetch-depth: 0`, which the post-merge check needs.
 
 ## v1.16.2

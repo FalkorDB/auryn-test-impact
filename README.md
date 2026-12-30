@@ -151,25 +151,13 @@ action runs more:
   the graph of a commit it can't prove older.
 
 **Not covered: a base branch changed after the run.** Editing a pull request to target another
-branch starts no run with the default `pull_request` trigger, so its check keeps the selection made
-against the old base. To select again, add the `edited` type, and skip edits that don't change the
-base (a title, a description), in a concurrency group of their own so they never cancel a real run:
+branch starts no run, so its check keeps the selection made against the old base, which may have
+left out tests the new base needs. After changing the base, push to the pull request, or close and
+reopen it: that run selects against the new base.
 
-```yaml
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-
-concurrency:
-  group: tests-${{ github.ref }}${{ github.event.action == 'edited' && !github.event.changes.base && '-edit' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-jobs:
-  test:
-    if: github.event.action != 'edited' || github.event.changes.base
-```
-
-Without it, push to the pull request (or close and reopen it) after changing its base.
+Don't add the `edited` type to re-run on a base change. Every edit (a title, a description) then
+starts a run, and a run that skips the test job on such an edit reports that job's check as passed,
+which replaces a failed one: a red pull request becomes mergeable by editing its title.
 
 Pushes to your default branch keep running the whole suite, which also catches what coverage
 can't see, such as a test that depends on timing or on another test's leftovers.
