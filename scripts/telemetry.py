@@ -262,10 +262,39 @@ def untimed_selected(sel: dict) -> int | None:
     return sum(1 for b in bare if b not in durations and b.split("::", 1)[0] not in durations)
 
 
+# A source file of a language Auryn parses: a change to one that needs every test is code every
+# test depends on (`shared_code`); any other path there (a workflow, a lockfile, a manifest, a
+# plugin's config) is a build or dependency file (`build_file`).
+_SOURCE = re.compile(r"\.(py|pyx|pxd|pxi|js|jsx|mjs|cjs|ts|tsx|mts|cts|go|rs|java|kt|kts|scala|cs|fs|vb|c|h|cc|cpp|cxx|c\+\+"
+                     r"|hpp|hh|hxx|h\+\+|ipp|tpp|inl|cu|cuh|m|mm|rb|php|swift|jl|lean|tcl|sh|bash|sql|pls|pkb|pks|prc|fnc|trg|tps|tpb|plb|pck|pkg)$",
+                     re.IGNORECASE)
+# a build script, whatever its suffix: how the project builds or installs, not code its tests run
+# (a test runner's or bundler's config too: `jest.config.js`, `vitest.config.ts`, `karma.conf.js`)
+_BUILD_SCRIPT = re.compile(r"(^|/)(setup\.py|noxfile\.py|build\.rs|[^/]*\.gradle\.kts|conanfile\.py"
+                           r"|[^/]+\.(config|conf)\.[cm]?[jt]s|[Gg]runtfile\.[cm]?[jt]s|gulpfile\.[cm]?[jt]s)$", re.IGNORECASE)
+_ANNOTATION = re.compile(r" \([^()]*\)$")  # tests-for's note after a path: "x.py (its code runs once per process)"
+
+
+def run_all_kind(sel: dict) -> str:
+    """Why `tests-for` needs every test, from its run_all entries: `shared_code` when one is
+    source code (a file whose code every test runs, a module loaded once per process) or names no
+    file (`(the coverage is of ...)`: code no recorded test runs), else `build_file` (a workflow,
+    a lockfile, a manifest, a build script). Auryn sets run_all_reason whenever run_all is set, so
+    it can't tell them apart."""
+    for entry in sel.get("run_all") or ():
+        entry = str(entry)
+        if re.fullmatch(r"\([^()]*\)", entry):  # a whole diagnostic, not a path whose folder is `(legacy)/`
+            return "shared_code"
+        path = _ANNOTATION.sub("", entry)
+        if _SOURCE.search(path) and not _BUILD_SCRIPT.search(path) and path not in (sel.get("ci_workflow") or ()):
+            return "shared_code"
+    return "build_file"
+
+
 def classify_reason(sel: dict) -> str | None:
     """run.sh knows the category; this is the fallback from the tests-for JSON alone."""
     if sel.get("run_all"):
-        return "shared_code" if sel.get("run_all_reason") else "build_file"
+        return run_all_kind(sel)
     if not sel.get("known_tests"):
         return "no_recording"
     return "reach_threshold"

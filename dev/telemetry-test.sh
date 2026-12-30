@@ -324,6 +324,24 @@ has "  ... and leaves out none (empty --test-jobs: every job)" "$out" '"elapsed_
 hasnt "  ... with no pattern, no family at all" "$out" '"family": "run-tests"'
 unset GITHUB_RUN_ID GITHUB_RUN_ATTEMPT RUNNER_NAME JOB_CHECK_RUN_ID
 
+# ---- why every test ran: code every test depends on, or a build or dependency file. Auryn sets
+# run_all_reason whenever run_all is set, so the category comes from the files (run_all_kind).
+kind() { python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import telemetry as t; print(t.classify_reason(json.loads(sys.argv[2])))' "$here/../scripts" "$1"; }
+check "run all: a workflow is a build file" "$(kind '{"run_all": [".github/workflows/ci.yml"], "run_all_reason": "x changed", "ci_workflow": [".github/workflows/ci.yml"]}')" build_file
+check "run all: a lockfile and manifests are build files" "$(kind '{"run_all": ["uv.lock", "plugin/pyproject.toml", "x/plugin.json", "pkg/uv.lock (its code runs once per process)"], "run_all_reason": "x"}')" build_file
+check "run all: a source file is shared code" "$(kind '{"run_all": ["uv.lock", "src/app/settings.py"], "run_all_reason": "x"}')" shared_code
+check "run all: code run once per process is shared code" "$(kind '{"run_all": ["bench/run.py (its code runs once per process)"], "run_all_reason": "x"}')" shared_code
+check "run all: an entry naming no file (the coverage lags) is shared code" "$(kind '{"run_all": ["(main'"'"'s coverage is newer than the code under test)"], "run_all_reason": "x"}')" shared_code
+check "run all: a path holding parentheses keeps them" "$(kind '{"run_all": ["src (legacy)/settings.py (its code runs once per process)"], "run_all_reason": "x"}')" shared_code
+check "run all: Tcl and C++ headers are source" "$(kind '{"run_all": ["lib/x.tcl"], "run_all_reason": "x"}')$(kind '{"run_all": ["inc/a.hxx"], "run_all_reason": "x"}')" shared_codeshared_code
+check "run all: a build script is a build file" "$(kind '{"run_all": ["setup.py", "app/build.gradle.kts", "crate/build.rs"], "run_all_reason": "x"}')" build_file
+check "run all: PL/SQL sources are source" "$(kind '{"run_all": ["db/proc.prc"], "run_all_reason": "x"}')" shared_code
+check "run all: a runner's or bundler's config is a build file" "$(kind '{"run_all": ["jest.config.js", "web/vitest.config.ts", "karma.conf.js"], "run_all_reason": "x"}')" build_file
+check "run all: a Cython include is source" "$(kind '{"run_all": ["src/common.pxi"], "run_all_reason": "x"}')" shared_code
+check "run all: a folder in parentheses is still a path" "$(kind '{"run_all": ["(legacy)/uv.lock", "(legacy)/uv.lock (its code runs once per process)"], "run_all_reason": "x"}')" build_file
+check "run all: none" "$(kind '{"run_all": [], "known_tests": 0}')" no_recording
+check "run.sh leaves the category to telemetry.py" "$(grep -c "why_kind=shared_code" "$here/../scripts/run.sh")" 0
+
 # ---- the action's own steps: every telemetry step runs only at counts or dashboard
 gate="inputs.telemetry == 'counts' || inputs.telemetry == 'dashboard'"
 check "action.yml: no step gated on != 'off'" "$(grep -c "telemetry != 'off'" "$here/../action.yml" "$here/../report/action.yml" | awk -F: '{s+=$2} END {print s}')" 0

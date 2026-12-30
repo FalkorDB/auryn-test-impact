@@ -681,7 +681,7 @@ case "$EVENT:$EVENT_ACTION" in
     scoped="$RUNNER_TEMP/auryn-scoped-tests.txt"; : > "$scoped"; scoped_all=false
     if jq -e '(.run_all | length) > 0' <<<"$sel" >/dev/null; then
       all=true; why="$(why_all "$sel")"
-      if jq -e '.run_all_reason' <<<"$sel" >/dev/null; then why_kind=shared_code; else why_kind=build_file; fi
+      why_kind=""   # shared code or a build file: telemetry.py tells them apart by the files (run_all_kind)
       # only files the change touches: anything else (coverage it can't use) concerns every job
       if jq -r '.run_all[]' <<<"$sel" | grep -vxFf <(git diff --name-only --no-renames "$base" "$head") >/dev/null; then
         scoped_all=true
