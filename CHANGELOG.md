@@ -5,6 +5,7 @@ This file lists what is merged and not yet released.
 
 ## Unreleased
 
+- **Auryn 1.15.10.** This release of the action runs Auryn 1.15.10 (was 1.15.9): [Auryn's release notes](https://github.com/FalkorDB/Auryn/releases/tag/v1.15.10).
 - **Auryn 1.15.9.** This release of the action runs Auryn 1.15.9 (was 1.15.8): [Auryn's release notes](https://github.com/FalkorDB/Auryn/releases/tag/v1.15.9).
 - **Each release of the action pins its Auryn version.** The action installed the latest Auryn on
   PyPI (at least 1.4.0), so the same action version could run a different Auryn from one day to the
