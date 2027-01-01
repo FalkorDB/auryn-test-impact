@@ -146,9 +146,16 @@ action runs more:
 - **New and changed tests always run,** and so does a test that failed last time, until it passes.
 - **The whole suite runs** (`run-all` is `true`) when a build or dependency file changes
   (`pyproject.toml`, `go.mod`, a lock file, a `Makefile`…), a submodule moves, code every test
-  depends on changes, the change affects 90% of the tests or more, there's no graph yet, or the
-  action fails.
+  depends on changes, a file other than documentation is renamed or moved without an edit, the change affects 90% of the
+  tests or more, there's no graph yet, or the action fails.
 - **A config or data file in a subfolder** runs every test under that folder.
+- **A change to documentation alone runs no test** (`.md`, `.rst` or `.adoc` files, outside test and
+  test-data folders). If
+  some of your tests read your documents, name them under `always` in
+  [`.auryn/tests.toml`](https://github.com/FalkorDB/Auryn/blob/main/docs/cli.md#coverage-collect): they then run on every change.
+- **A new Python module** runs the tests that may load it, and every test near it when that can't be told.
+- **A test whose coverage can't be fully recorded** runs on every change: one that starts a process Auryn can't
+  measure, or a Go test that has the `go` tool build or run code.
 - **A graph the cache can't load** (one a newer Auryn or FalkorDB saved, read after moving back to
   an older release of the action; a damaged save) is set aside: a pull request runs the whole suite ("the
   cached graph couldn't be loaded"), and the next push records every test into a new graph.
@@ -425,7 +432,7 @@ Each release of the action runs one Auryn version, which it pins: Auryn's core a
 installs, from PyPI, at that version (the `AURYN_VERSION` file at the release's commit). You don't choose
 Auryn's version: the action's version decides it, and each release is tested with the Auryn it ships.
 
-- **Which one:** every job summary ends with it (`Auryn 1.15.8 · FalkorDB/auryn-test-impact@v1`),
+- **Which one:** every job summary ends with it (`Auryn 1.15.11 · FalkorDB/auryn-test-impact@v1`),
   the install step's log says it, and each [release](https://github.com/FalkorDB/auryn-test-impact/releases)'s
   notes name it.
 - **Newer Auryn versions** come with new releases of the action: `@v1` moves to each, so it gets
@@ -482,7 +489,8 @@ With `dashboard`, the `report` step can also send the run's job times from a job
   Usually the first push run hasn't finished, or failed; or nothing ran on the default branch for
   7 days, so GitHub dropped the cache entry (the next push rebuilds it).
 - **The same tests run on every pull request.** They failed in the last recording: the report gives
-  "failed last run" as the reason. Fix them, or skip them in CI.
+  "failed last run" as the reason. Fix them, or skip them in CI. A test that starts processes Auryn can't
+  measure also runs every time.
 - **The first push run times out.** It records every test one at a time: raise `timeout-minutes`,
   and for pytest install `pytest-xdist`.
 - **"No tests affected", but I changed code.** No recorded test runs those lines, and the report
