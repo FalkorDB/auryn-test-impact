@@ -146,10 +146,11 @@ action runs more:
 - **New and changed tests always run,** and so does a test that failed last time, until it passes.
 - **The whole suite runs** (`run-all` is `true`) when a build or dependency file changes
   (`pyproject.toml`, `go.mod`, a lock file, a `Makefile`…), a submodule moves, code every test
-  depends on changes, a file is renamed or moved without an edit, the change affects 90% of the
+  depends on changes, a file other than documentation is renamed or moved without an edit, the change affects 90% of the
   tests or more, there's no graph yet, or the action fails.
 - **A config or data file in a subfolder** runs every test under that folder.
-- **A change to documentation alone runs no test** (`.md`, `.rst` or `.adoc` files, outside test folders). If
+- **A change to documentation alone runs no test** (`.md`, `.rst` or `.adoc` files, outside test and
+  test-data folders). If
   some of your tests read your documents, name them under `always` in
   [`.auryn/tests.toml`](https://github.com/FalkorDB/Auryn/blob/main/docs/cli.md#coverage-collect): they then run on every change.
 - **A new Python module** runs the tests that may load it, and every test near it when that can't be told.
